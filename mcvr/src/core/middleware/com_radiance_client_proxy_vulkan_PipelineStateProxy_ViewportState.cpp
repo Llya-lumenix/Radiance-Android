@@ -1,0 +1,45 @@
+#include "com_radiance_client_proxy_vulkan_PipelineStateProxy_ViewportState.h"
+
+#include "core/profiler/profiler.hpp"
+#include "core/render/modules/ui_module.hpp"
+#include "core/render/pipeline.hpp"
+#include "core/render/render_framework.hpp"
+#include "core/render/renderer.hpp"
+
+extern "C" {
+JNIEXPORT void JNICALL Java_com_radiance_client_proxy_vulkan_PipelineStateProxy_00024ViewportState_setScissorEnabled(
+    JNIEnv *, jclass, jboolean enabled) {
+    MCVR_PROFILE_SCOPE("jni.PipelineState.Viewport.setScissorEnabled");
+    auto framework = Renderer::instance().framework();
+    if (framework == nullptr) return;
+    auto context = framework->safeAcquireCurrentContext();
+    auto pipelineContext = framework->pipeline()->acquirePipelineContext(context);
+    pipelineContext->uiModuleContext->setOverlayScissorEnabled(enabled);
+}
+
+JNIEXPORT void JNICALL Java_com_radiance_client_proxy_vulkan_PipelineStateProxy_00024ViewportState_setScissor(
+    JNIEnv *, jclass, jint x, jint y, jint width, jint height) {
+    MCVR_PROFILE_SCOPE("jni.PipelineState.Viewport.setScissor");
+    auto framework = Renderer::instance().framework();
+    if (framework == nullptr) return;
+    auto context = framework->safeAcquireCurrentContext();
+    auto pipelineContext = framework->pipeline()->acquirePipelineContext(context);
+    pipelineContext->uiModuleContext->setOverlayScissor(x, y, width, height);
+}
+
+JNIEXPORT void JNICALL Java_com_radiance_client_proxy_vulkan_PipelineStateProxy_00024ViewportState_setViewport(
+    JNIEnv *, jclass, jint x, jint y, jint width, jint height) {
+    MCVR_PROFILE_SCOPE("jni.PipelineState.Viewport.setViewport");
+    auto framework = Renderer::instance().framework();
+    if (framework == nullptr) return;
+    auto context = framework->safeAcquireCurrentContext();
+    auto pipelineContext = framework->pipeline()->acquirePipelineContext(context);
+#if defined(__ANDROID__)
+    extern void android_record_overlay_viewport(int width, int height);
+    if (x == 0 && y == 0 && width >= 256 && height >= 128) {
+        android_record_overlay_viewport(width, height);
+    }
+#endif
+    pipelineContext->uiModuleContext->setOverlayViewport(x, y, width, height);
+}
+}

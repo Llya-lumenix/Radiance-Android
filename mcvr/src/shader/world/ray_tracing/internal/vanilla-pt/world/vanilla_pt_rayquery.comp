@@ -1,0 +1,2446 @@
+#version 460
+#extension GL_EXT_ray_query : require
+#extension GL_GOOGLE_include_directive : require
+#extension GL_EXT_nonuniform_qualifier : require
+#extension GL_EXT_buffer_reference2 : require
+#extension GL_EXT_buffer_reference_uvec2 : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+#extension GL_EXT_control_flow_attributes : require
+
+#ifndef USE_SHARC
+#    define USE_SHARC 0
+#endif
+#ifndef SHARC_UPDATE
+#    define SHARC_UPDATE 0
+#endif
+#ifndef SHARC_QUERY
+#    define SHARC_QUERY 0
+#endif
+#ifndef SHARC_ENABLE_64_BIT_ATOMICS
+#    define SHARC_ENABLE_64_BIT_ATOMICS 1
+#endif
+#if USE_SHARC && SHARC_UPDATE && SHARC_ENABLE_64_BIT_ATOMICS
+#    extension GL_EXT_shader_atomic_int64 : require
+#endif
+
+layout(local_size_x = 8, local_size_y = 4, local_size_z = 1) in;
+
+#ifndef ANDROID_NO_FP64
+#    define ANDROID_NO_FP64 1
+#endif
+#define gl_LaunchIDEXT gl_GlobalInvocationID
+
+#ifndef VPT_NUM_RAY_BOUNCES
+#    define VPT_NUM_RAY_BOUNCES 4
+#endif
+#ifndef VPT_PBR_SAMPLING_MODE
+#    define VPT_PBR_SAMPLING_MODE 0u
+#endif
+#ifndef VPT_ENABLE_PARALLAX
+#    define VPT_ENABLE_PARALLAX 0
+#endif
+#ifndef VPT_CLOUD_MODE
+#    define VPT_CLOUD_MODE 1u
+#endif
+#ifndef VPT_WATER_SURFACE_MODE
+#    define VPT_WATER_SURFACE_MODE 1u
+#endif
+#ifndef VPT_TRANSPARENT_SPLIT_MODE
+#    define VPT_TRANSPARENT_SPLIT_MODE 0u
+#endif
+#ifndef VPT_DIRECT_LIGHT_STRENGTH
+#    define VPT_DIRECT_LIGHT_STRENGTH 1.0
+#endif
+#ifndef VPT_INDIRECT_LIGHT_STRENGTH
+#    define VPT_INDIRECT_LIGHT_STRENGTH 16.0
+#endif
+#ifndef VPT_BASIC_RADIANCE
+#    define VPT_BASIC_RADIANCE 0.0001
+#endif
+#ifndef VPT_SUN_RADIANCE
+#    define VPT_SUN_RADIANCE vec3(8.0, 8.0, 8.0)
+#endif
+#ifndef VPT_MOON_RADIANCE
+#    define VPT_MOON_RADIANCE vec3(0.64, 0.8, 1.6)
+#endif
+#ifndef VPT_ATMOSPHERE_RG
+#    define VPT_ATMOSPHERE_RG 6360000.0
+#endif
+#ifndef VPT_ATMOSPHERE_RT
+#    define VPT_ATMOSPHERE_RT 6460000.0
+#endif
+#ifndef VPT_ATMOSPHERE_HR
+#    define VPT_ATMOSPHERE_HR 8000.0
+#endif
+#ifndef VPT_ATMOSPHERE_HM
+#    define VPT_ATMOSPHERE_HM 1200.0
+#endif
+#ifndef VPT_ATMOSPHERE_BETA_R
+#    define VPT_ATMOSPHERE_BETA_R vec3(0.000005802, 0.000013558, 0.0000331)
+#endif
+#ifndef VPT_ATMOSPHERE_MIE_G
+#    define VPT_ATMOSPHERE_MIE_G 0.8
+#endif
+#ifndef VPT_ATMOSPHERE_BETA_M
+#    define VPT_ATMOSPHERE_BETA_M vec3(0.000021, 0.000021, 0.000021)
+#endif
+#ifndef VPT_ATMOSPHERE_MIN_VIEW_COS
+#    define VPT_ATMOSPHERE_MIN_VIEW_COS 0.02
+#endif
+#ifndef VPT_MATERIAL_STATE_BINDING
+#    define VPT_MATERIAL_STATE_BINDING 3
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_MODE
+#    define VPT_VOLUMETRIC_LIGHT_MODE 0
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_MAX_STEPS
+#    define VPT_VOLUMETRIC_LIGHT_MAX_STEPS 16
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_SCATTERING_STRENGTH
+#    define VPT_VOLUMETRIC_LIGHT_SCATTERING_STRENGTH 1.0
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_MAX_DISTANCE
+#    define VPT_VOLUMETRIC_LIGHT_MAX_DISTANCE 128.0
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_NEAR_STEP_SIZE
+#    define VPT_VOLUMETRIC_LIGHT_NEAR_STEP_SIZE 2.0
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_FAR_STEP_SIZE
+#    define VPT_VOLUMETRIC_LIGHT_FAR_STEP_SIZE 8.0
+#endif
+#ifndef VPT_VOLUMETRIC_LIGHT_LUMINANCE_LIMIT
+#    define VPT_VOLUMETRIC_LIGHT_LUMINANCE_LIMIT 4.0
+#endif
+
+#include "common/shared.hpp"
+#include "util/disney.glsl"
+#include "util/alpha_mode.glsl"
+#include "common/fft_water.glsl"
+#include "util/labpbr.glsl"
+#include "util/random.glsl"
+#include "util/ray_cone.glsl"
+#include "util/ray.glsl"
+#include "util/sampling_helpers.glsl"
+#include "util/text_mode.glsl"
+#include "util/vista_coverage.glsl"
+layout(set = 3, binding = 0, rgba16f) uniform image2D outputImage;
+#define gl_LaunchSizeEXT uvec3(imageSize(outputImage), 1u)
+#include "util/util.glsl"
+
+#include "common/constants.glsl"
+
+
+layout(set = 0, binding = 0) uniform sampler2D textures[];
+
+layout(set = 1, binding = 0) uniform accelerationStructureEXT topLevelAS;
+
+layout(set = 1, binding = 1) readonly buffer BLASOffsets {
+    uint offsets[];
+}
+blasOffsets;
+
+layout(set = 1, binding = 2) readonly buffer IndexBufferAddr {
+    uint64_t addrs[];
+}
+indexBufferAddrs;
+
+layout(set = 1, binding = 3) readonly buffer LastIndexBufferAddr {
+    uint64_t addrs[];
+}
+lastIndexBufferAddrs;
+
+layout(set = 1, binding = 7) readonly buffer TextureMappingBuffer {
+    TextureMapping mapping;
+};
+
+layout(set = 1, binding = 8) readonly buffer LastObjToWorldMat {
+    mat4 mat[];
+}
+lastObjToWorldMats;
+
+
+struct AccelerationStructureInstance {
+    vec4 transform0;
+    vec4 transform1;
+    vec4 transform2;
+    uint customIndexAndMask;
+    uint sbtOffsetAndFlags;
+    uint referenceLow;
+    uint referenceHigh;
+};
+
+layout(set = 1, binding = 10, std430) readonly buffer TlasInstances {
+    AccelerationStructureInstance instances[];
+}
+tlasInstances;
+
+uint loadInstanceMask(uint instanceID) {
+    return (tlasInstances.instances[instanceID].customIndexAndMask >> 24u) & 0xFFu;
+}
+
+layout(set = 2, binding = 0) uniform WorldUniform {
+    WorldUBO worldUBO;
+};
+
+layout(set = 2, binding = 1) uniform LastWorldUniform {
+    WorldUBO lastWorldUBO;
+};
+
+layout(set = 2, binding = 2) uniform SkyUniform {
+    SkyUBO skyUBO;
+};
+
+layout(set = 3, binding = 1, rgba8) uniform image2D diffuseAlbedoImage;
+layout(set = 3, binding = 2, rgba8) uniform image2D specularAlbedoImage;
+layout(set = 3, binding = 3, rgba16f) uniform image2D normalRoughnessImage;
+layout(set = 3, binding = 4, rg16f) uniform image2D motionVectorImage;
+layout(set = 3, binding = 5, r16f) uniform image2D linearDepthImage;
+layout(set = 3, binding = 6, r16f) uniform image2D firstHitDepthImage;
+layout(set = 3, binding = 7, r16f) uniform image2D indirectSpecularHitDistanceImage;
+layout(set = 3, binding = 8, r16f) uniform image2D indirectDiffuseHitDistanceImage;
+layout(set = 3, binding = 9, rgba16f) uniform image2D indirectDiffuseRadianceImage;
+layout(set = 3, binding = 11, rgba16f) uniform image2D indirectSpecularRadianceImage;
+layout(set = 3, binding = 13, rgba16f) uniform image2D firstHitClearImage;
+layout(set = 3, binding = 14, rgba16f) uniform image2D firstHitRefractionImage;
+layout(set = 3, binding = 15, rgba16f) uniform image2D firstHitBaseEmissionImage;
+layout(set = 3, binding = 16, rgba16f) uniform image2D fogImage;
+layout(set = 3, binding = 17, rgba16f) uniform image2D directDiffuseRadianceImage;
+layout(set = 3, binding = 18, rgba16f) uniform image2D directSpecularRadianceImage;
+layout(set = 3, binding = 23, r8ui) uniform uimage2D segmentationMaskImage;
+
+#if USE_SHARC
+
+// Self-contained SSBO-backed SHARC v1.6.5 (exact upstream HashGridCommon.h + SharcCommon.h math)
+// Uses descriptor-bound SSBOs (set=4, binding=1..4) and packHalf2x16/unpackHalf2x16 instead of
+// PhysicalStorageBuffer atomics or Float16 storage for full Adreno 750 Vulkan compatibility.
+
+#define HASH_GRID_POSITION_BIT_NUM          17
+#define HASH_GRID_POSITION_BIT_MASK         ((1u << HASH_GRID_POSITION_BIT_NUM) - 1u)
+#define HASH_GRID_LEVEL_BIT_NUM             10
+#define HASH_GRID_LEVEL_BIT_MASK            ((1u << HASH_GRID_LEVEL_BIT_NUM) - 1u)
+#define HASH_GRID_NORMAL_BIT_NUM            3
+#define HASH_GRID_NORMAL_BIT_MASK           ((1u << HASH_GRID_NORMAL_BIT_NUM) - 1u)
+#define HASH_GRID_HASH_MAP_BUCKET_SIZE      16u
+#define HASH_GRID_INVALID_HASH_KEY          uint64_t(0)
+#define HASH_GRID_INVALID_CACHE_INDEX       0xFFFFFFFFu
+#define HASH_GRID_USE_NORMALS               1
+#define HASH_GRID_POSITION_OFFSET           vec3(0.0)
+#define HASH_GRID_POSITION_BIAS             1e-4
+#define HASH_GRID_NORMAL_BIAS               1e-3
+
+#define SHARC_ACCUMULATED_FRAME_NUM_BIT_OFFSET  0u
+#define SHARC_ACCUMULATED_FRAME_NUM_BIT_NUM     16u
+#define SHARC_ACCUMULATED_FRAME_NUM_BIT_MASK    ((1u << SHARC_ACCUMULATED_FRAME_NUM_BIT_NUM) - 1u)
+#define SHARC_STALE_FRAME_NUM_BIT_OFFSET        16u
+#define SHARC_STALE_FRAME_NUM_BIT_NUM           16u
+#define SHARC_STALE_FRAME_NUM_BIT_MASK          ((1u << SHARC_STALE_FRAME_NUM_BIT_NUM) - 1u)
+#define SHARC_GRID_LOGARITHM_BASE               2.0
+#define SHARC_BLEND_ADJACENT_LEVELS             1
+#define SHARC_ACCUMULATED_FRAME_NUM_MIN         1u
+#define SHARC_ACCUMULATED_FRAME_NUM_MAX         1024u
+#define SHARC_STALE_FRAME_NUM_MAX               1024u
+#define SHARC_SAMPLE_NUM_THRESHOLD              0u
+#define SHARC_PROPAGATION_DEPTH                 4u
+#define SHARC_LINEAR_PROBE_WINDOW_SIZE          8u
+#define SHARC_RESAMPLING_DEPTH_MIN              1u
+#define SHARC_STALE_FRAME_NUM_MIN               8u
+#define SHARC_GRID_LEVEL_BIAS                   0.0
+
+struct SharcConfig {
+    uvec2 hashEntriesAddress;
+    uvec2 lockAddress;
+    uvec2 accumulationAddress;
+    uvec2 resolvedAddress;
+    vec4 cameraPosition;
+    vec4 cameraPositionPrev;
+    float sceneScale;
+    float radianceScale;
+    uint accumulationFrameNum;
+    uint staleFrameNumMax;
+    uint capacity;
+    uint frameIndex;
+    uint enableAntiFireflyFilter;
+    uint useLockBuffer;
+    uint debugMode;
+    uint updateDownsampleFactor;
+    uint resolveBaseEntry;
+    uint resolveEntryCount;
+    uint resolveFrameStride;
+    uint reserved;
+};
+
+layout(set = 4, binding = 0, std430) readonly buffer SharcConfigBuffer {
+    SharcConfig sharcConfig;
+};
+layout(set = 4, binding = 1, std430) buffer SharcHashEntriesSSBO {
+    uint64_t data[];
+} sharcHashEntriesSSBO;
+layout(set = 4, binding = 2, std430) buffer SharcAccumulationSSBO {
+    uvec4 data[];
+} sharcAccumulationSSBO;
+layout(set = 4, binding = 3, std430) buffer SharcResolvedSSBO {
+    uvec4 data[];
+} sharcResolvedSSBO;
+layout(set = 4, binding = 4, std430) buffer SharcLockSSBO {
+    uint data[];
+} sharcLockSSBO;
+
+struct HashGridParameters {
+    vec3 cameraPosition;
+    float logarithmBase;
+    float sceneScale;
+    float levelBias;
+};
+
+struct HashMapData {
+    uint capacity;
+};
+
+struct SharcParameters {
+    HashGridParameters gridParameters;
+    HashMapData hashMapData;
+    float radianceScale;
+    bool enableAntiFireflyFilter;
+};
+
+struct SharcState {
+#if SHARC_UPDATE
+    uint cacheIndices[4];
+    vec3 sampleWeights[4];
+    uint pathLength;
+#endif
+    uint placeholder;
+};
+
+struct SharcHitData {
+    vec3 positionWorld;
+    vec3 normalWorld;
+};
+
+struct SharcVoxelData {
+    vec3 accumulatedRadiance;
+    float accumulatedSampleNum;
+    uint accumulatedFrameNum;
+    uint staleFrameNum;
+    uint sampleDataExt;
+};
+
+struct SharcResolveParameters {
+    vec3 cameraPositionPrev;
+    uint accumulationFrameNum;
+    uint staleFrameNumMax;
+    uint frameIndex;
+};
+
+float HashGridLogBase(float x, float base) {
+    return log(max(x, 1e-12)) / log(base);
+}
+
+uint HashGridHashJenkins32(uint a) {
+    a = (a + 0x7ed55d16u) + (a << 12u);
+    a = (a ^ 0xc761c23cu) ^ (a >> 19u);
+    a = (a + 0x165667b1u) + (a << 5u);
+    a = (a + 0xd3a2646cu) ^ (a << 9u);
+    a = (a + 0xfd7046c5u) + (a << 3u);
+    a = (a ^ 0xb55a4f09u) ^ (a >> 16u);
+    return a;
+}
+
+uint HashGridHash32(uint64_t hashKey) {
+    return HashGridHashJenkins32(uint(hashKey & uint64_t(0xFFFFFFFFu))) ^
+           HashGridHashJenkins32(uint((hashKey >> 32u) & uint64_t(0xFFFFFFFFu)));
+}
+
+uint HashGridGetBaseSlot(const uint64_t hashKey, uint capacity) {
+    return HashGridHash32(hashKey) % capacity;
+}
+
+uint HashGridGetLevel(vec3 samplePosition, HashGridParameters gridParameters) {
+    vec3 d = gridParameters.cameraPosition - samplePosition;
+    float distance2 = dot(d, d);
+    return uint(clamp(0.5 * HashGridLogBase(distance2, gridParameters.logarithmBase) + gridParameters.levelBias,
+                      1.0, float(HASH_GRID_LEVEL_BIT_MASK)));
+}
+
+float HashGridGetVoxelSize(uint gridLevel, HashGridParameters gridParameters) {
+    return pow(gridParameters.logarithmBase, float(gridLevel)) /
+           (gridParameters.sceneScale * pow(gridParameters.logarithmBase, gridParameters.levelBias));
+}
+
+ivec4 HashGridCalculatePositionLog(vec3 samplePosition, HashGridParameters gridParameters) {
+    samplePosition += vec3(HASH_GRID_POSITION_BIAS);
+    uint gridLevel = HashGridGetLevel(samplePosition, gridParameters);
+    float voxelSize = HashGridGetVoxelSize(gridLevel, gridParameters);
+    ivec3 gridPosition = ivec3(floor(samplePosition / voxelSize));
+    return ivec4(gridPosition, int(gridLevel));
+}
+
+uint64_t HashGridComputeSpatialHash(vec3 samplePosition, vec3 sampleNormal, HashGridParameters gridParameters) {
+    uvec4 gridPosition = uvec4(HashGridCalculatePositionLog(samplePosition, gridParameters));
+    uint64_t hashKey =
+        ((uint64_t(gridPosition.x) & uint64_t(HASH_GRID_POSITION_BIT_MASK)) << (HASH_GRID_POSITION_BIT_NUM * 0)) |
+        ((uint64_t(gridPosition.y) & uint64_t(HASH_GRID_POSITION_BIT_MASK)) << (HASH_GRID_POSITION_BIT_NUM * 1)) |
+        ((uint64_t(gridPosition.z) & uint64_t(HASH_GRID_POSITION_BIT_MASK)) << (HASH_GRID_POSITION_BIT_NUM * 2)) |
+        ((uint64_t(gridPosition.w) & uint64_t(HASH_GRID_LEVEL_BIT_MASK)) << (HASH_GRID_POSITION_BIT_NUM * 3));
+    uint normalBits =
+        (sampleNormal.x + HASH_GRID_NORMAL_BIAS >= 0.0 ? 0u : 1u) +
+        (sampleNormal.y + HASH_GRID_NORMAL_BIAS >= 0.0 ? 0u : 2u) +
+        (sampleNormal.z + HASH_GRID_NORMAL_BIAS >= 0.0 ? 0u : 4u);
+    hashKey |= (uint64_t(normalBits) << (HASH_GRID_POSITION_BIT_NUM * 3 + HASH_GRID_LEVEL_BIT_NUM));
+    return hashKey;
+}
+
+uvec4 SharcPackVoxelData(vec3 radiance, float sampleNum, uint accumulatedFrameNum, uint staleFrameNum, uint sampleDataExt) {
+    const float float16Max = 65504.0;
+    uvec4 packedData;
+    packedData.x = packHalf2x16(vec2(min(radiance.x, float16Max), min(radiance.y, float16Max)));
+    packedData.y = packHalf2x16(vec2(min(radiance.z, float16Max), min(sampleNum, float16Max)));
+    packedData.z = (accumulatedFrameNum & SHARC_ACCUMULATED_FRAME_NUM_BIT_MASK) |
+                   ((staleFrameNum & SHARC_STALE_FRAME_NUM_BIT_MASK) << SHARC_STALE_FRAME_NUM_BIT_OFFSET);
+    packedData.w = sampleDataExt;
+    return packedData;
+}
+
+SharcVoxelData SharcUnpackVoxelData(uvec4 packedData) {
+    vec2 rg = unpackHalf2x16(packedData.x);
+    vec2 bs = unpackHalf2x16(packedData.y);
+    SharcVoxelData voxelData;
+    voxelData.accumulatedRadiance = vec3(rg.x, rg.y, bs.x);
+    voxelData.accumulatedSampleNum = bs.y;
+    voxelData.accumulatedFrameNum = (packedData.z >> SHARC_ACCUMULATED_FRAME_NUM_BIT_OFFSET) & SHARC_ACCUMULATED_FRAME_NUM_BIT_MASK;
+    voxelData.staleFrameNum = (packedData.z >> SHARC_STALE_FRAME_NUM_BIT_OFFSET) & SHARC_STALE_FRAME_NUM_BIT_MASK;
+    voxelData.sampleDataExt = packedData.w;
+    return voxelData;
+}
+
+SharcVoxelData SharcGetVoxelData(uint cacheIndex) {
+    SharcVoxelData voxelData;
+    voxelData.accumulatedRadiance = vec3(0.0);
+    voxelData.accumulatedSampleNum = 0.0;
+    voxelData.accumulatedFrameNum = 0u;
+    voxelData.staleFrameNum = 0u;
+    voxelData.sampleDataExt = 0u;
+    if (cacheIndex == HASH_GRID_INVALID_CACHE_INDEX) return voxelData;
+    return SharcUnpackVoxelData(sharcResolvedSSBO.data[cacheIndex]);
+}
+
+float SharcLuma(vec3 color) {
+    return dot(color, vec3(0.213, 0.715, 0.072));
+}
+
+bool HashMapFind(in HashMapData hashMapData, const uint64_t hashKey, inout uint cacheIndex, out uint bucketOffset) {
+    const uint baseSlot = HashGridGetBaseSlot(hashKey, hashMapData.capacity);
+    [[dont_unroll]]
+    for (bucketOffset = 0u; bucketOffset < HASH_GRID_HASH_MAP_BUCKET_SIZE; ++bucketOffset) {
+        uint slotIndex = (baseSlot + bucketOffset) % hashMapData.capacity;
+        uint64_t storedHashKey = sharcHashEntriesSSBO.data[slotIndex];
+        if (storedHashKey == hashKey) {
+            cacheIndex = slotIndex;
+            return true;
+        }
+    }
+    return false;
+}
+
+uint HashMapFindEntry(in HashMapData hashMapData, vec3 samplePosition, vec3 sampleNormal, HashGridParameters gridParameters) {
+    uint cacheIndex = HASH_GRID_INVALID_CACHE_INDEX;
+    const uint64_t hashKey = HashGridComputeSpatialHash(samplePosition, sampleNormal, gridParameters);
+    uint hashCollisionsNum = 0u;
+    HashMapFind(hashMapData, hashKey, cacheIndex, hashCollisionsNum);
+    return cacheIndex;
+}
+
+#if SHARC_UPDATE
+void HashMapAtomicCompareExchange(in uint dstOffset, in uint64_t compareValue, in uint64_t value, out uint64_t originalValue) {
+#if SHARC_ENABLE_64_BIT_ATOMICS
+    originalValue = atomicCompSwap(sharcHashEntriesSSBO.data[dstOffset], compareValue, value);
+#else
+    originalValue = uint64_t(0xFFFFFFFFFFFFFFFFul);
+    const uint cLock = 0xAAAAAAAAu;
+    uint fuse = 0u;
+    const uint fuseLength = 8u;
+    bool busy = true;
+    [[dont_unroll]]
+    while (busy && fuse < fuseLength) {
+        uint state = atomicExchange(sharcLockSSBO.data[dstOffset], cLock);
+        busy = (state != 0u);
+        if (state != cLock) {
+            originalValue = sharcHashEntriesSSBO.data[dstOffset];
+            if (originalValue == compareValue) {
+                sharcHashEntriesSSBO.data[dstOffset] = value;
+            }
+            atomicExchange(sharcLockSSBO.data[dstOffset], state);
+            fuse = fuseLength;
+        }
+        ++fuse;
+    }
+#endif
+}
+
+bool HashMapInsert(in HashMapData hashMapData, const uint64_t hashKey, out uint cacheIndex) {
+    const uint baseSlot = HashGridGetBaseSlot(hashKey, hashMapData.capacity);
+    [[dont_unroll]]
+    for (uint bucketOffset = 0u; bucketOffset < HASH_GRID_HASH_MAP_BUCKET_SIZE; ++bucketOffset) {
+        uint64_t prevHashGridKey;
+        uint slotIndex = (baseSlot + bucketOffset) % hashMapData.capacity;
+        HashMapAtomicCompareExchange(slotIndex, HASH_GRID_INVALID_HASH_KEY, hashKey, prevHashGridKey);
+        if (prevHashGridKey == HASH_GRID_INVALID_HASH_KEY || prevHashGridKey == hashKey) {
+            cacheIndex = slotIndex;
+            return true;
+        }
+    }
+    cacheIndex = HASH_GRID_INVALID_CACHE_INDEX;
+    return false;
+}
+
+uint HashMapInsertEntry(in HashMapData hashMapData, vec3 samplePosition, vec3 sampleNormal, HashGridParameters gridParameters) {
+    uint cacheIndex = HASH_GRID_INVALID_CACHE_INDEX;
+    const uint64_t hashKey = HashGridComputeSpatialHash(samplePosition, sampleNormal, gridParameters);
+    HashMapInsert(hashMapData, hashKey, cacheIndex);
+    return cacheIndex;
+}
+
+void SharcAddVoxelData(in SharcParameters sharcParameters, uint cacheIndex, vec3 sampleValue, vec3 sampleWeight, uint sampleData) {
+    if (cacheIndex == HASH_GRID_INVALID_CACHE_INDEX) return;
+
+    if (sharcParameters.enableAntiFireflyFilter) {
+        float scalarWeight = max(SharcLuma(sampleWeight), 1.0);
+        if (scalarWeight > 2.0) {
+            SharcVoxelData prevData = SharcUnpackVoxelData(sharcResolvedSSBO.data[cacheIndex]);
+            float sampleNumPrev = prevData.accumulatedSampleNum;
+            if (sampleNumPrev > 2.0) {
+                float luminancePrev = max(SharcLuma(prevData.accumulatedRadiance), 1.0);
+                float luminanceCur = max(SharcLuma(sampleValue * sampleWeight), 1.0);
+                float t = clamp((sampleNumPrev - 2.0) / 10.0, 0.0, 1.0);
+                float confidenceScale = mix(5.0, 10.0, t);
+                sampleWeight *= clamp(confidenceScale * luminancePrev / luminanceCur, 0.0, 1.0);
+            } else {
+                sampleWeight /= sqrt(scalarWeight);
+            }
+        }
+    }
+
+    uvec3 scaledRadiance = uvec3(max(sampleValue * sampleWeight * sharcParameters.radianceScale, vec3(0.0)));
+    if (scaledRadiance.x != 0u) atomicAdd(sharcAccumulationSSBO.data[cacheIndex].x, scaledRadiance.x);
+    if (scaledRadiance.y != 0u) atomicAdd(sharcAccumulationSSBO.data[cacheIndex].y, scaledRadiance.y);
+    if (scaledRadiance.z != 0u) atomicAdd(sharcAccumulationSSBO.data[cacheIndex].z, scaledRadiance.z);
+    if (sampleData != 0u) atomicAdd(sharcAccumulationSSBO.data[cacheIndex].w, sampleData);
+}
+#endif
+
+void SharcInit(inout SharcState sharcState) {
+#if SHARC_UPDATE
+    sharcState.pathLength = 0u;
+#endif
+}
+
+void SharcUpdateMiss(in SharcParameters sharcParameters, in SharcState sharcState, vec3 radiance) {
+#if SHARC_UPDATE
+    for (uint i = 0u; i < sharcState.pathLength; ++i) {
+        SharcAddVoxelData(sharcParameters, sharcState.cacheIndices[i], radiance, sharcState.sampleWeights[i], 0u);
+    }
+#endif
+}
+
+bool SharcUpdateHit(in SharcParameters sharcParameters, inout SharcState sharcState, SharcHitData sharcHitData, vec3 directLighting, float random) {
+    bool continueTracing = true;
+#if SHARC_UPDATE
+    uint cacheIndex = HashMapInsertEntry(sharcParameters.hashMapData, sharcHitData.positionWorld, sharcHitData.normalWorld, sharcParameters.gridParameters);
+    vec3 sharcRadiance = directLighting;
+
+    uint resamplingDepth = uint(round(mix(float(SHARC_RESAMPLING_DEPTH_MIN), float(SHARC_PROPAGATION_DEPTH - 1u), random)));
+    if (resamplingDepth <= sharcState.pathLength) {
+        SharcVoxelData voxelData = SharcGetVoxelData(cacheIndex);
+        if (voxelData.accumulatedSampleNum > float(SHARC_SAMPLE_NUM_THRESHOLD)) {
+            sharcRadiance = voxelData.accumulatedRadiance;
+            continueTracing = false;
+        }
+    }
+
+    if (continueTracing) {
+        SharcAddVoxelData(sharcParameters, cacheIndex, directLighting, vec3(1.0), 1u);
+    }
+
+    for (uint i = 0u; i < sharcState.pathLength; ++i) {
+        SharcAddVoxelData(sharcParameters, sharcState.cacheIndices[i], sharcRadiance, sharcState.sampleWeights[i], 0u);
+    }
+    for (uint i = sharcState.pathLength; i > 0u; --i) {
+        sharcState.cacheIndices[i] = sharcState.cacheIndices[i - 1u];
+        sharcState.sampleWeights[i] = sharcState.sampleWeights[i - 1u];
+    }
+    sharcState.cacheIndices[0] = cacheIndex;
+    sharcState.sampleWeights[0] = vec3(1.0);
+    sharcState.pathLength = min(sharcState.pathLength + 1u, SHARC_PROPAGATION_DEPTH - 1u);
+#endif
+    return continueTracing;
+}
+
+void SharcSetThroughput(inout SharcState sharcState, vec3 throughput) {
+#if SHARC_UPDATE
+    for (uint i = 0u; i < sharcState.pathLength; ++i) {
+        sharcState.sampleWeights[i] *= throughput;
+    }
+#endif
+}
+
+bool SharcGetCachedRadiance(in SharcParameters sharcParameters, in SharcHitData sharcHitData, out vec3 radiance, bool debug) {
+    if (debug) radiance = vec3(0.0);
+    const float sampleThreshold = debug ? 0.0 : float(SHARC_SAMPLE_NUM_THRESHOLD);
+    uint cacheIndex = HashMapFindEntry(sharcParameters.hashMapData, sharcHitData.positionWorld, sharcHitData.normalWorld, sharcParameters.gridParameters);
+    if (cacheIndex == HASH_GRID_INVALID_CACHE_INDEX) return false;
+    SharcVoxelData voxelData = SharcGetVoxelData(cacheIndex);
+    if (voxelData.accumulatedSampleNum > sampleThreshold) {
+        radiance = voxelData.accumulatedRadiance;
+        return true;
+    }
+    return false;
+}
+
+SharcParameters makeSharcParameters() {
+    HashMapData hashMapData;
+    hashMapData.capacity = sharcConfig.capacity;
+
+    HashGridParameters gridParameters;
+    gridParameters.cameraPosition = sharcConfig.cameraPosition.xyz;
+    gridParameters.logarithmBase = SHARC_GRID_LOGARITHM_BASE;
+    gridParameters.sceneScale = sharcConfig.sceneScale;
+    gridParameters.levelBias = SHARC_GRID_LEVEL_BIAS;
+
+    SharcParameters sharcParameters;
+    sharcParameters.gridParameters = gridParameters;
+    sharcParameters.hashMapData = hashMapData;
+    sharcParameters.radianceScale = sharcConfig.radianceScale;
+    sharcParameters.enableAntiFireflyFilter = sharcConfig.enableAntiFireflyFilter != 0u;
+    return sharcParameters;
+}
+
+bool sharcAllowQuery(bool isPrimaryCameraPath,
+                     float hitT,
+                     float roughness,
+                     float rayConeWidthAtHit,
+                     uint lobeType,
+                     SharcParameters sharcParameters,
+                     vec3 positionWorld) {
+    if (isPrimaryCameraPath) return false;
+    uint level = HashGridGetLevel(positionWorld, sharcParameters.gridParameters);
+    float voxelSize = HashGridGetVoxelSize(level, sharcParameters.gridParameters);
+    if (hitT <= voxelSize) return false;
+    if (max(rayConeWidthAtHit, 0.0) > voxelSize) return true;
+    if (lobeType == 0u) return true;
+    float alpha = roughness * roughness;
+    float alphaSquared = alpha * alpha;
+    float denom = max(1.0 - alphaSquared, 1e-4);
+    float coneSpread = 2.0 * hitT * sqrt(max(0.5 * alphaSquared / denom, 0.0));
+    return coneSpread > voxelSize;
+}
+#endif
+
+layout(set = 5, binding = 0) uniform sampler2D transLUT;
+layout(set = 5, binding = 2) uniform samplerCube skyFull;
+layout(set = 5, binding = 32, r16f) uniform image2D postStarCloudTransmittanceImage;
+
+layout(std430, buffer_reference, buffer_reference_align = 4) readonly buffer IndexBuffer {
+    uint indices[];
+}
+indexBuffer;
+
+#include "util/vertex.glsl"
+#include "util/vista_material.glsl"
+#include "common/celestial.glsl"
+#include "common/end_portal.glsl"
+#include "common/celestial_billboard.glsl"
+
+const uint VPT_VOLUMETRIC_LIGHT_MODE_VOLUMETRIC = 1u;
+const uint VPT_WORLD_MISS_INDEX = 1u;
+const uint VPT_HAND_MISS_INDEX = 2u;
+const uint VPT_WORLD_NO_VOLUMETRIC_MISS_INDEX = 3u;
+const uint SEGMENTATION_CATEGORY_SKIP = 0u;
+const uint SEGMENTATION_CATEGORY_SURFACE = 1u;
+const uint SEGMENTATION_CATEGORY_SKY = 2u;
+const uint SEGMENTATION_CATEGORY_EMISSIVE = 4u;
+const uint SEGMENTATION_CATEGORY_CELESTIAL = 8u;
+
+struct SampledSurface {
+    vec2 uv;
+    vec3 worldPos;
+    vec3 geometricNormal;
+    vec3 shadingNormal;
+    vec4 albedoValue;
+    vec3 tint;
+    LabPBRMat mat;
+};
+
+struct FirstHitPayload {
+    bool hitSky;
+    float surfaceDepth;
+    float viewDepth;
+    float firstHitLinearDepth;
+    float tracedDistance;
+    int startBounce;
+    vec3 incomingDirection;
+    vec3 outgoingDirection;
+    vec3 normal;
+    vec3 worldPos;
+    MaterialInfo mat;
+};
+
+vec2 rqTransmittanceUv(float r, float mu) {
+    float u = clamp(mu * 0.5 + 0.5, 0.0, 1.0);
+    float v = clamp((r - VPT_ATMOSPHERE_RG) / (VPT_ATMOSPHERE_RT - VPT_ATMOSPHERE_RG), 0.0, 1.0);
+    return vec2(u, v);
+}
+
+vec3 rqSampleTransmittance(float r, float mu) {
+    return sampleTexture(transLUT, rqTransmittanceUv(r, mu), false).rgb;
+}
+
+vec3 normalizeF(vec3 v, vec3 fallback) {
+    float len2 = dot(v, v);
+    return len2 > 1e-12 ? v * inversesqrt(len2) : fallback;
+}
+
+vec3 applyNormalMapToBasis(vec3 matNormal, vec3 tangent, vec3 bitangent, vec3 geometricNormal, vec3 viewDir) {
+    if (any(isnan(matNormal))) { return geometricNormal; }
+
+    vec3 correctedLocalNormal = matNormal;
+    correctedLocalNormal.y = -correctedLocalNormal.y;
+
+    vec3 normal = normalizeF(tangent * correctedLocalNormal.x + bitangent * correctedLocalNormal.y +
+                                 geometricNormal * correctedLocalNormal.z,
+                             geometricNormal);
+    float NdotV = dot(normal, viewDir);
+    if (NdotV >= 0.99999) { return normal; }
+
+    vec3 edgeNormal = normal - viewDir * NdotV;
+    float edgeNormalLen2 = dot(edgeNormal, edgeNormal);
+    if (edgeNormalLen2 <= 1e-10) { return geometricNormal; }
+
+    float weight = 1.0 - NdotV;
+    weight = sin(min(weight, PI * 0.5));
+    weight = clamp(min(max(NdotV, dot(viewDir, geometricNormal)), 1.0 - weight), 0.0, 1.0);
+
+    float tangentWeight2 = max(1.0 - weight * weight, 0.0);
+    if (tangentWeight2 <= 1e-10) { return geometricNormal; }
+
+    return viewDir * weight + edgeNormal * inversesqrt(edgeNormalLen2 / tangentWeight2);
+}
+
+void applyFog(vec3 radiance,
+              float t,
+              float fogStart,
+              float dBase,
+              float dFog,
+              vec3 fogRadiance,
+              out vec3 foggedRadiance,
+              out float transmittance,
+              out vec3 additiveRadiance) {
+    float opticalDepth = 0.0;
+    if (t <= fogStart) {
+        opticalDepth = t * dBase;
+    } else {
+        opticalDepth = (fogStart * dBase) + ((t - fogStart) * dFog);
+    }
+    transmittance = exp(-opticalDepth);
+    additiveRadiance = fogRadiance * (1.0 - transmittance);
+    foggedRadiance = radiance * transmittance + additiveRadiance;
+}
+
+void evalShadowMiss(vec3 rayOrigin, inout ShadowRay shadowRay) {
+    vec3 toSun = celestialSunDirection();
+    vec3 radiance;
+    if (toSun.y > 0.0) {
+        vec3 atmosphereCenter = vec3(0.0, -VPT_ATMOSPHERE_RG, 0.0);
+        vec3 pPlanet = rayOrigin - atmosphereCenter;
+        float r = clamp(length(pPlanet), VPT_ATMOSPHERE_RG, VPT_ATMOSPHERE_RT);
+        vec3 up = pPlanet / max(r, 1e-6);
+        float muSun = clamp(dot(up, toSun), -1.0, 1.0);
+        radiance = VPT_SUN_RADIANCE * rqSampleTransmittance(r, muSun);
+    } else {
+        radiance = VPT_MOON_RADIANCE;
+    }
+
+    float factor = 1.0;
+    float threshold = 0.3;
+    if (abs(toSun.y) < threshold) { factor = sin(PI / (2.0 * threshold) * abs(toSun.y)); }
+    radiance *= factor;
+    shadowRay.radiance += radiance * shadowRay.throughput;
+}
+
+bool hasValidGeometryBuffers(uint geometryBufferIndex) {
+    uint addressIndex = geometryAddressIndex(geometryBufferIndex);
+    if (indexBufferAddrs.addrs[addressIndex] == uint64_t(0)) { return false; }
+    uint64_t pbrAddr = pbrBufferAddrs.addrs[addressIndex];
+    if (pbrAddr == uint64_t(0)) { return false; }
+    if (!isChunkGeometryBufferIndex(geometryBufferIndex)) {
+        if (entityVertexAddress(pbrAddr) == uint64_t(0)) { return false; }
+    }
+    return true;
+}
+
+vec4 loadVertexColorRGBA(uint geometryBufferIndex, uint vertexIndex) {
+    uint addressIndex = geometryAddressIndex(geometryBufferIndex);
+    if (isChunkGeometryBufferIndex(geometryBufferIndex)) {
+        ChunkPBRBuffer vertices = ChunkPBRBuffer(pbrBufferAddrs.addrs[addressIndex]);
+        return unpackPBRColorLayer(vertices.vertices[vertexIndex].colorRGBA8);
+    }
+    EntityPBRBuffer vertices = EntityPBRBuffer(entityVertexAddress(pbrBufferAddrs.addrs[addressIndex]));
+    return unpackPBRColorLayer(vertices.vertices[vertexIndex].colorRGBA8);
+}
+
+bool hasWaterMatFast(uint packedData, uint textureID) {
+    return !hasTexture(packedData) && (textureID == 0xfffffffeu || (textureID & 0xffff0000u) == 0x800c0000u);
+}
+
+bool isVistaBoundaryWaterRQ(uint geometryBufferIndex, uint i0, uint i1, uint i2) {
+    MaterialVertex material = loadMaterialVertex(geometryBufferIndex, i0);
+    if (hasWaterMaterial(material)) { return true; }
+    if (!hasTexture(material.packedData) || material.textureID >= 4096u) { return false; }
+    int flagTexture = mapping.entries[material.textureID].flag;
+    if (flagTexture < 0) { return false; }
+    vec2 uv = (material.textureUV + loadMaterialVertex(geometryBufferIndex, i1).textureUV +
+               loadMaterialVertex(geometryBufferIndex, i2).textureUV) / 3.0;
+    uint flags = uint(round(textureLod(textures[nonuniformEXT(flagTexture)], uv, 0.0).r * 255.0));
+    return (flags & 1u) != 0u;
+}
+
+bool isVistaCoveredRQ(WorldUBO world,
+                      uint instanceIndex,
+                      uint geometryID,
+                      uint primitiveID,
+                      vec2 attributes,
+                      vec3 objToWorldTranslation) {
+    uint64_t address = uint64_t(uint(world.vistaCoverage.x)) | (uint64_t(uint(world.vistaCoverage.y)) << 32);
+    if (address == uint64_t(0)) { return false; }
+    if (instanceIndex >= uint(world.vistaCoverage.z) &&
+        instanceIndex - uint(world.vistaCoverage.z) < uint(world.vistaCoverage.w)) { return false; }
+    bool isVista = instanceIndex >= world.vistaInstanceOffset &&
+                   instanceIndex - world.vistaInstanceOffset < world.vistaInstanceCount;
+    VistaCoverage coverage = VistaCoverage(address);
+    uint geometryBufferIndex = getGeometryBufferIndex(instanceIndex, geometryID);
+    if (!isChunkGeometryBufferIndex(geometryBufferIndex)) { return false; }
+    if (!hasValidGeometryBuffers(geometryBufferIndex)) { return false; }
+    dvec3 origin = round(dvec3(objToWorldTranslation) + world.cameraPos.xyz);
+    if (!isVista && vistaColumnBorders(world, coverage, ivec2(floor(origin.xz / 16.0))) == 0u) { return false; }
+    uint i0, i1, i2;
+    loadTriangleIndices(geometryBufferIndex, primitiveID, i0, i1, i2);
+    vec3 p0 = loadPositionVertex(geometryBufferIndex, i0).pos;
+    vec3 p1 = loadPositionVertex(geometryBufferIndex, i1).pos;
+    vec3 p2 = loadPositionVertex(geometryBufferIndex, i2).pos;
+    vec3 localPosition = p0 + attributes.x * (p1 - p0) + attributes.y * (p2 - p0);
+    dvec2 position = origin.xz + dvec2(localPosition.xz);
+    ivec2 column = ivec2(floor(position / 16.0));
+    vec3 normal = cross(p1 - p0, p2 - p0);
+    bool xFace = p0.x == p1.x && p0.x == p2.x && normal.x != 0.0;
+    bool zFace = p0.z == p1.z && p0.z == p2.z && normal.z != 0.0;
+    dvec2 planes = round(position / 16.0) * 16.0;
+    dvec2 planeDistance = abs(position - planes);
+    bool offsetWater = !isVista &&
+        ((xFace && planeDistance.x > 0.0 && planeDistance.x <= 0.0011) ||
+         (zFace && planeDistance.y > 0.0 && planeDistance.y <= 0.0011)) &&
+        isVistaBoundaryWaterRQ(geometryBufferIndex, i0, i1, i2);
+    if (xFace && (planeDistance.x == 0.0 || (offsetWater && planeDistance.x <= 0.0011))) {
+        ivec2 faceColumn = ivec2(int(planes.x / 16.0), column.y);
+        if ((vistaColumnBorders(world, coverage, faceColumn) & 1u) != 0u ||
+            (vistaColumnBorders(world, coverage, faceColumn - ivec2(1, 0)) & 2u) != 0u) { return true; }
+    }
+    if (zFace && (planeDistance.y == 0.0 || (offsetWater && planeDistance.y <= 0.0011))) {
+        ivec2 faceColumn = ivec2(column.x, int(planes.y / 16.0));
+        if ((vistaColumnBorders(world, coverage, faceColumn) & 4u) != 0u ||
+            (vistaColumnBorders(world, coverage, faceColumn - ivec2(0, 1)) & 8u) != 0u) { return true; }
+    }
+    if (!isVista) { return false; }
+    if (mod(position.x, 16.0) == 0.0 && normal.x > 0.0) { --column.x; }
+    if (mod(position.y, 16.0) == 0.0 && normal.z > 0.0) { --column.y; }
+    return vistaNearColumnReady(world, coverage, column);
+}
+
+void traceShadowRayQuery(vec3 origin, vec3 dir, float tMin, float tMax, uint shadowMask, inout ShadowRay shadowRay) {
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, shadowMask, origin, tMin, dir, tMax);
+    int shStep = 0;
+    while (rayQueryProceedEXT(rq)) {
+        if (++shStep > 32) { rayQueryTerminateEXT(rq); break; }
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint instanceID = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false);
+            uint geometryID = rayQueryGetIntersectionGeometryIndexEXT(rq, false);
+            uint primitiveID = rayQueryGetIntersectionPrimitiveIndexEXT(rq, false);
+            vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+
+            uint instanceMask = loadInstanceMask(instanceID);
+            if ((instanceMask & BOAT_WATER_MASK) != 0u) { continue; }
+            if (worldUBO.vistaDistanceBlocks != 0u) {
+                mat4x3 candObjToWorld = rayQueryGetIntersectionObjectToWorldEXT(rq, false);
+                if (isVistaCoveredRQ(worldUBO, instanceID, geometryID, primitiveID, bary, candObjToWorld[3])) {
+                    continue;
+                }
+            }
+
+            uint geometryBufferIndex = getGeometryBufferIndex(instanceID, geometryID);
+            if (!hasValidGeometryBuffers(geometryBufferIndex)) { continue; }
+            uint i0, i1, i2;
+            loadTriangleIndices(geometryBufferIndex, primitiveID, i0, i1, i2);
+            uvec2 flagsTex = loadMaterialFlagsAndTexture(geometryBufferIndex, i0);
+            uint packedData = flagsTex.x;
+            uint textureID = flagsTex.y;
+            uint alphaMode = getAlphaMode(packedData);
+            vec3 baryCoords = vec3(1.0 - (bary.x + bary.y), bary.x, bary.y);
+
+            vec4 colorLayer = hasColorLayer(packedData) ?
+                                  (baryCoords.x * loadVertexColorRGBA(geometryBufferIndex, i0) +
+                                   baryCoords.y * loadVertexColorRGBA(geometryBufferIndex, i1) +
+                                   baryCoords.z * loadVertexColorRGBA(geometryBufferIndex, i2)) :
+                                  vec4(1.0);
+            vec4 albedo = vec4(1.0);
+            vec2 textureUV = vec2(0.0);
+            vec2 uv0 = vec2(0.0);
+            vec2 uv1 = vec2(0.0);
+            vec2 uv2 = vec2(0.0);
+            bool useTex = hasTexture(packedData) && textureID < 4096u;
+            if (useTex) {
+                uv0 = loadVertexTextureUV(geometryBufferIndex, i0);
+                uv1 = loadVertexTextureUV(geometryBufferIndex, i1);
+                uv2 = loadVertexTextureUV(geometryBufferIndex, i2);
+                textureUV = baryCoords.x * uv0 + baryCoords.y * uv1 + baryCoords.z * uv2;
+                albedo = resolveSurfaceTextureColor(sampleTexture(textures[nonuniformEXT(textureID)], textureUV, false), alphaMode);
+            }
+
+            bool isWaterMatFlag = hasWaterMatFast(packedData, textureID);
+            bool isWaterMaterial = isWaterMatFlag;
+            bool useRealisticWaterSurface = VPT_WATER_SURFACE_MODE == 1u;
+            bool hasWaterTexFlag = false;
+            if (useTex) {
+                int flagTextureID = mapping.entries[textureID].flag;
+                if (flagTextureID >= 0) {
+                    ivec4 flags = ivec4(round(sampleTexture(textures[nonuniformEXT(flagTextureID)], textureUV, 0.0, false) * 255.0));
+                    hasWaterTexFlag = (flags.r & 0x1) > 0;
+                    isWaterMaterial = useRealisticWaterSurface && hasWaterTexFlag;
+                }
+            }
+
+            vec4 shadedAlbedo = albedo * colorLayer;
+            float alpha = resolveSurfaceAlpha(shadedAlbedo.a, alphaMode);
+            if (alpha < 0.05) { continue; }
+
+            if (shadowRay.insideBoat > 0u && (hasWaterTexFlag || isWaterMatFlag)) { continue; }
+
+            // Fast-path opaque blocker: zero heavy PBR/water/position loads!
+            if (!isWaterMaterial && !isAlphaBlendedMode(alphaMode)) {
+                rayQueryConfirmIntersectionEXT(rq);
+                rayQueryTerminateEXT(rq);
+                break;
+            }
+
+            vec4 specular = vec4(0.0);
+            if (useTex) {
+                int specularTextureID = mapping.entries[textureID].specular;
+                if (specularTextureID >= 0) {
+                    vec2 atlasUvMin = min(uv0, min(uv1, uv2));
+                    vec2 atlasUvMax = max(uv0, max(uv1, uv2));
+                    specular = samplePBRSpecularTexture(textures[nonuniformEXT(specularTextureID)], textureUV, atlasUvMin,
+                                                        atlasUvMax, 0.0, VPT_PBR_SAMPLING_MODE);
+                }
+            }
+
+            vec3 tint = shadedAlbedo.rgb;
+            shadedAlbedo.a = alpha;
+            LabPBRMat mat = convertLabPBRMaterial(shadedAlbedo, specular, LABPBR_DEFAULT_NORMAL);
+
+            if (isWaterMaterial || mat.transmission > 0.0 || alpha < 0.95) {
+                vec3 shadowTransmission =
+                    isWaterMaterial ? vec3(1.0) : clamp(mix(vec3(1.0), tint, alpha), vec3(0.0), vec3(1.0));
+                if (isWaterMaterial && useRealisticWaterSurface) {
+                    PositionVertex p0, p1, p2;
+                    loadTrianglePositions(geometryBufferIndex, i0, i1, i2, p0, p1, p2);
+                    vec3 dposdu, dposdv;
+                    mat3 objectToWorld = mat3(rayQueryGetIntersectionObjectToWorldEXT(rq, false));
+                    computedposduDv(p0.pos, p1.pos, p2.pos, uv0, uv1, uv2, dposdu, dposdv);
+                    vec3 dPduWorld = objectToWorld * dposdu;
+                    vec3 dPdvWorld = objectToWorld * dposdv;
+                    vec3 worldNormal = normalizeF(cross(dPduWorld, dPdvWorld), vec3(0.0, 1.0, 0.0));
+                    if (abs(worldNormal.y) > 0.75) {
+                        float candT = rayQueryGetIntersectionTEXT(rq, false);
+                        vec3 hitWorldPos = origin + dir * candT;
+                        vec3 absWorldPos = hitWorldPos + vec3(worldUBO.cameraPos.xyz);
+                        vec3 waterCoordNormal = worldNormal.y >= 0.0 ? worldNormal : -worldNormal;
+                        vec2 waterCoord = fftWaterSurfaceCoord(absWorldPos, dPduWorld, dPdvWorld, waterCoordNormal);
+                        float waterDepth = candT * max(dot(normalize(dir), waterCoordNormal), 0.01);
+                        vec3 waterTint = vec3(0.0, 0.48, 0.65);
+                        vec3 absorption = exp(-(vec3(1.0) - waterTint) * waterDepth * 0.22);
+                        float caustic = sampleFftWaterCaustic(waterCoord, worldUBO.gameTime, dir, waterDepth);
+                        shadowTransmission = absorption * caustic;
+                    }
+                }
+                shadowRay.throughput *= shadowTransmission;
+                if (max(shadowRay.throughput.r, max(shadowRay.throughput.g, shadowRay.throughput.b)) < 1e-4) {
+                    rayQueryConfirmIntersectionEXT(rq);
+                    rayQueryTerminateEXT(rq);
+                    break;
+                }
+            } else {
+                rayQueryConfirmIntersectionEXT(rq);
+                rayQueryTerminateEXT(rq);
+                break;
+            }
+        }
+    }
+
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+        evalShadowMiss(origin, shadowRay);
+    }
+}
+
+void evalWorldMiss(vec3 rayOrigin, vec3 rayDirRaw, inout MainRay mainRay) {
+    mainRay.directLightRadiance.x = 1.0;
+
+    if (skyUBO.cameraSubmersionType == 0 || skyUBO.cameraSubmersionType == 2 || skyUBO.hasBlindnessOrDarkness > 0) {
+        raySetStop(mainRay, true);
+        mainRay.hitT = INF_DISTANCE;
+        return;
+    }
+
+    if (worldUBO.skyType == 0 || worldUBO.skyType == 2) {
+        raySetStop(mainRay, true);
+        mainRay.hitT = INF_DISTANCE;
+        return;
+    }
+
+    vec3 rayDir = normalize(rayDirRaw);
+    vec3 sunDir = celestialSunDirection();
+    float progress = skyUBO.rainGradient;
+    vec3 rainyRadiance = mix(vec3(0.0), vec3(0.1), smoothstep(-0.3, 0.3, sunDir.y));
+    vec3 backgroundRadiance = mix(texture(skyFull, rayDir).rgb, rainyRadiance, progress);
+
+    if (worldUBO.skyType == 1) {
+        float cameraHeight = worldUBO.cameraViewMatInv[3].y;
+        vec3 pPlanet = vec3(0.0, VPT_ATMOSPHERE_RG + cameraHeight + 70.0, 0.0);
+        float r = clamp(length(pPlanet), VPT_ATMOSPHERE_RG, VPT_ATMOSPHERE_RT);
+        vec3 up = pPlanet / max(r, 1e-6);
+        float mu = clamp(dot(up, rayDir), -1.0, 1.0);
+        vec3 transmittance = rqSampleTransmittance(r, mu);
+
+        vec4 sunSample = evalSunBillboard(rayDir);
+        if (sunSample.a > 1e-4) {
+            float tG0, tG1;
+            bool hitGround = intersectCelestialSphere(pPlanet, rayDir, VPT_ATMOSPHERE_RG, tG0, tG1);
+            bool blocked = hitGround && (tG1 > 1e-3);
+            if (!blocked) {
+                vec3 sunRadiance = sunSample.rgb * VPT_SUN_RADIANCE * transmittance * sunSample.a;
+                backgroundRadiance += mix(sunRadiance, vec3(0.0), progress);
+            }
+        }
+
+        vec4 moonSample = evalMoonBillboard(rayDir);
+        if (moonSample.a > 1e-4) {
+            float tG0, tG1;
+            bool hitGround = intersectCelestialSphere(pPlanet, rayDir, VPT_ATMOSPHERE_RG, tG0, tG1);
+            bool blocked = hitGround && (tG1 > 1e-3);
+            if (!blocked) {
+                vec3 moonRadiance = moonSample.rgb * VPT_MOON_RADIANCE * max(transmittance, vec3(0.03));
+                backgroundRadiance += mix(moonRadiance, vec3(0.0), progress);
+            }
+        }
+    }
+
+    mainRay.radiance += backgroundRadiance * mainRay.throughput;
+    raySetStop(mainRay, true);
+    mainRay.hitT = INF_DISTANCE;
+}
+
+bool loadPreviousScenePos(uint instanceID, uint geometryBufferIndex, uint primitiveID, vec3 baryCoords, out vec3 prevScenePos) {
+    uint64_t lastPbrAddr = lastPbrBufferAddrs.addrs[geometryAddressIndex(geometryBufferIndex)];
+    uint64_t lastIndexAddr = lastIndexBufferAddrs.addrs[geometryAddressIndex(geometryBufferIndex)];
+    if (lastPbrAddr == uint64_t(0) || lastIndexAddr == uint64_t(0)) { return false; }
+
+    IndexBuffer lastIndexBuffer = IndexBuffer(lastIndexAddr);
+    uint indexBaseID = 3u * primitiveID;
+    uint i0 = lastIndexBuffer.indices[indexBaseID];
+    uint i1 = lastIndexBuffer.indices[indexBaseID + 1u];
+    uint i2 = lastIndexBuffer.indices[indexBaseID + 2u];
+
+    vec3 p0, p1, p2;
+    if (isChunkGeometryBufferIndex(geometryBufferIndex)) {
+        ChunkPBRBuffer lastPbrBuffer = ChunkPBRBuffer(lastPbrAddr);
+        p0 = vec3(lastPbrBuffer.vertices[i0].posX, lastPbrBuffer.vertices[i0].posY, lastPbrBuffer.vertices[i0].posZ);
+        p1 = vec3(lastPbrBuffer.vertices[i1].posX, lastPbrBuffer.vertices[i1].posY, lastPbrBuffer.vertices[i1].posZ);
+        p2 = vec3(lastPbrBuffer.vertices[i2].posX, lastPbrBuffer.vertices[i2].posY, lastPbrBuffer.vertices[i2].posZ);
+    } else {
+        uint64_t resolvedLastPbr = entityVertexAddress(lastPbrAddr);
+        if (resolvedLastPbr == uint64_t(0)) { return false; }
+        EntityPBRBuffer lastPbrBuffer = EntityPBRBuffer(resolvedLastPbr);
+        p0 = lastPbrBuffer.vertices[i0].pos;
+        p1 = lastPbrBuffer.vertices[i1].pos;
+        p2 = lastPbrBuffer.vertices[i2].pos;
+    }
+    vec3 prevLocalPos = baryCoords.x * p0 + baryCoords.y * p1 + baryCoords.z * p2;
+    mat4 lastModelMat = lastObjToWorldMats.mat[instanceID];
+    prevScenePos = mat3(lastModelMat) * prevLocalPos + lastModelMat[3].xyz;
+    return true;
+}
+
+
+int vptLightFloorMod(int dividend, int divisor) {
+    if (divisor <= 0) { return 0; }
+    return dividend - divisor * int(floor(float(dividend) / float(divisor)));
+}
+
+void evalDefaultHit(vec3 rayOrigin,
+                    vec3 rayDir,
+                    float hitT,
+                    uint instanceID,
+                    uint geometryID,
+                    uint primitiveID,
+                    vec2 attribs,
+                    mat4x3 objToWorld4x3,
+                    mat4x3 worldToObj4x3,
+                    inout MainRay mainRay,
+                    out MaterialInfo outMat) {
+    uint geometryBufferIndex = getGeometryBufferIndex(instanceID, geometryID);
+    if (!hasValidGeometryBuffers(geometryBufferIndex)) {
+        raySetStop(mainRay, true);
+        mainRay.hitT = INF_DISTANCE;
+        return;
+    }
+
+    uint i0, i1, i2;
+    MaterialVertex m0, m1, m2;
+    loadTriangleIndices(geometryBufferIndex, primitiveID, i0, i1, i2);
+    loadTriangleMaterial(geometryBufferIndex, i0, i1, i2, m0, m1, m2);
+    PositionVertex p0, p1, p2;
+    loadTrianglePositions(geometryBufferIndex, i0, i1, i2, p0, p1, p2);
+
+    vec3 baryCoords = vec3(1.0 - (attribs.x + attribs.y), attribs.x, attribs.y);
+    vec3 hitWorldPos = rayOrigin + rayDir * hitT;
+    vec3 viewDir = -rayDir;
+
+    uint packedData = m0.packedData;
+    bool useColorLayer = hasColorLayer(packedData);
+    bool useTexture = hasTexture(packedData);
+    bool useGlint = hasGlint(packedData);
+    bool useOverlay = hasOverlay(packedData);
+
+    vec4 colorLayerValue =
+        useColorLayer ? (baryCoords.x * m0.colorLayer + baryCoords.y * m1.colorLayer + baryCoords.z * m2.colorLayer) :
+                        vec4(1.0);
+    vec3 colorLayer = colorLayerValue.rgb;
+    if (hasVistaMaterial(m0) && !hasWaterMaterial(m0) && worldUBO.vistaTextureID != 0u) {
+        vec2 vistaUv = baryCoords.x * m0.textureUV + baryCoords.y * m1.textureUV + baryCoords.z * m2.textureUV;
+        vec3 localNormal = normalizeF(cross(p1.pos - p0.pos, p2.pos - p0.pos), vec3(0.0, 1.0, 0.0));
+        vec3 objRayDir = mat3(worldToObj4x3) * rayDir;
+        float footprint = max(mainRay.coneWidth + hitT * mainRay.coneSpread, 0.0) /
+                          max(abs(dot(localNormal, objRayDir)), 0.05);
+        colorLayer = vistaAlbedo(textures[nonuniformEXT(worldUBO.vistaTextureID)], m0, vistaUv, colorLayer, footprint);
+        colorLayerValue.rgb = colorLayer;
+    }
+
+    uint bounce = rayBounce(mainRay);
+    float albedoEmission =
+        baryCoords.x * m0.albedoEmission + baryCoords.y * m1.albedoEmission + baryCoords.z * m2.albedoEmission;
+    uint textureID = m0.textureID;
+    uint alphaMode = getAlphaMode(packedData);
+
+    // Original vanilla-pt end_portal / end_gateway 16-layer parallax starfield
+    if (worldUBO.endPortalTextureID != 0xFFFFFFFFu && worldUBO.endPortalTextureID != 0u &&
+        textureID == worldUBO.endPortalTextureID) {
+        vec4 texProj0 = projectPosition(worldUBO.cameraProjMat * worldUBO.cameraEffectedViewMat * vec4(hitWorldPos, 1.0));
+        vec3 epColor = computeEndPortalColor(texProj0, 16, worldUBO.endSkyTextureID, worldUBO.endPortalTextureID, worldUBO.gameTime);
+        mainRay.radiance += 4.0 * epColor * mainRay.throughput;
+        mainRay.hitT = hitT;
+        mainRay.normal = vec3(0.0);
+        rayClearMaterial(mainRay);
+        raySetNoisy(mainRay, false);
+        mainRay.hasPrevScenePos = 0u;
+        raySetStop(mainRay, true);
+        outMat.albedoValue = vec4(0.0);
+        outMat.f0 = vec3(0.0);
+        outMat.roughness = 1.0;
+        outMat.metallic = 0.0;
+        outMat.transmission = 0.0;
+        outMat.ior = 1.5;
+        outMat.emission = 0.0;
+        return;
+    }
+
+    vec2 textureUV = vec2(0.0);
+    TextureMapEntry textureMap = TextureMapEntry(-1, -1, -1);
+    vec2 atlasUvMin = vec2(0.0);
+    vec2 atlasUvMax = vec2(0.0);
+    float lod = 0.0;
+    vec3 dposdu = vec3(1.0, 0.0, 0.0);
+    vec3 dposdv = vec3(0.0, 1.0, 0.0);
+
+    mat3 objectToWorld = mat3(objToWorld4x3);
+    mat3 normalMatrix = transpose(mat3(worldToObj4x3));
+    vec3 baseGeoNormal = normalizeF(normalMatrix * cross(p1.pos - p0.pos, p2.pos - p0.pos), vec3(0.0, 1.0, 0.0));
+    vec3 planeGeoNormal = baseGeoNormal;
+    vec3 dPduWorld = objectToWorld * dposdu;
+    vec3 dPdvWorld = objectToWorld * dposdv;
+
+    bool isWaterMaterial = hasWaterMaterial(m0);
+    bool hasFftWaterSurface = false;
+    bool useRealisticWaterSurface = VPT_WATER_SURFACE_MODE == 1u;
+
+    if (useTexture && textureID < 4096u) {
+        textureMap = mapping.entries[textureID];
+        textureUV = baryCoords.x * m0.textureUV + baryCoords.y * m1.textureUV + baryCoords.z * m2.textureUV;
+        atlasUvMin = min(m0.textureUV, min(m1.textureUV, m2.textureUV));
+        atlasUvMax = max(m0.textureUV, max(m1.textureUV, m2.textureUV));
+
+        float coneRadiusWorld = mainRay.coneWidth + hitT * mainRay.coneSpread;
+        computedposduDv(p0.pos, p1.pos, p2.pos, m0.textureUV, m1.textureUV, m2.textureUV, dposdu, dposdv);
+        lod = lodWithCone(textures[nonuniformEXT(textureID)], textureUV, coneRadiusWorld, dposdu, dposdv);
+
+        dPduWorld = objectToWorld * dposdu;
+        dPdvWorld = objectToWorld * dposdv;
+        planeGeoNormal = normalizeF(cross(dPduWorld, dPdvWorld), baseGeoNormal);
+        baseGeoNormal = planeGeoNormal;
+        if (dot(baseGeoNormal, viewDir) < 0.0) { baseGeoNormal = -baseGeoNormal; }
+
+        if (textureMap.flag >= 0) {
+            ivec4 flags = ivec4(
+                round(sampleTexture(textures[nonuniformEXT(textureMap.flag)], textureUV, ceil(lod), false) * 255.0));
+            isWaterMaterial = (flags.r & 0x1) > 0;
+        }
+        hasFftWaterSurface = useRealisticWaterSurface && isWaterMaterial && abs(planeGeoNormal.y) > 0.75;
+    }
+    if (dot(baseGeoNormal, viewDir) < 0.0) { baseGeoNormal = -baseGeoNormal; }
+
+    mainRay.hitT = hitT;
+    mainRay.coneWidth += hitT * mainRay.coneSpread;
+    mainRay.directLightRadiance = vec3(0.0);
+    mainRay.hasPrevScenePos = 0u;
+    if (bounce == 0u) {
+        vec3 prevScenePos;
+        if (loadPreviousScenePos(instanceID, geometryBufferIndex, primitiveID, baryCoords, prevScenePos)) {
+            mainRay.prevScenePos = prevScenePos;
+            mainRay.hasPrevScenePos = 1u;
+        }
+    }
+
+    vec3 glint = vec3(0.0);
+    if (useGlint) {
+        vec2 glintUV = baryCoords.x * m0.glintUV + baryCoords.y * m1.glintUV + baryCoords.z * m2.glintUV;
+        glintUV = (worldUBO.textureMat * vec4(glintUV, 0.0, 1.0)).xy;
+        glint = sampleTexture(textures[nonuniformEXT(m0.glintTexture)], glintUV, false).rgb;
+    }
+    glint *= glint;
+
+    vec4 albedoValue = vec4(1.0);
+    vec4 specularValue = LABPBR_DEFAULT_SPECULAR;
+    vec4 normalValue = LABPBR_DEFAULT_NORMAL;
+    if (useTexture) {
+        albedoValue = resolveSurfaceTextureColor(sampleTexture(textures[nonuniformEXT(textureID)], textureUV, lod, false), alphaMode);
+        albedoValue.a = resolveSurfaceAlpha(albedoValue.a * colorLayerValue.a, alphaMode);
+        specularValue = textureMap.specular >= 0 ?
+                            samplePBRSpecularTexture(textures[nonuniformEXT(textureMap.specular)], textureUV, atlasUvMin,
+                                                     atlasUvMax, lod, VPT_PBR_SAMPLING_MODE) :
+                            LABPBR_DEFAULT_SPECULAR;
+        normalValue = textureMap.normal >= 0 ? samplePBRTexture(textures[nonuniformEXT(textureMap.normal)], textureUV,
+                                                                atlasUvMin, atlasUvMax, lod, VPT_PBR_SAMPLING_MODE) :
+                                               LABPBR_DEFAULT_NORMAL;
+    }
+
+    vec3 tint = albedoValue.rgb * colorLayer + glint;
+    if (useOverlay) {
+        vec4 overlayColor = sampleTexture(textures[nonuniformEXT(worldUBO.overlayTextureID)], m0.overlayUV, 0, false);
+        tint = mix(overlayColor.rgb, albedoValue.rgb * colorLayer, overlayColor.a) + glint;
+    }
+    albedoValue = vec4(tint, albedoValue.a);
+    LabPBRMat mat = convertLabPBRMaterial(albedoValue, specularValue, normalValue);
+
+    vec3 geometricNormal = baseGeoNormal;
+    vec3 shadingNormal = geometricNormal;
+    if (isWaterMaterial) {
+        vec3 waterTint = vec3(0.95, 0.98, 1.0);
+        albedoValue.rgb = waterTint;
+        tint = waterTint;
+        mat.f0 = vec3(0.02);
+        mat.albedo = waterTint;
+        mat.roughness = 0.01;
+        mat.metallic = 0.0;
+        mat.transmission = 1.0;
+        mat.ior = 1.333;
+        if (hasFftWaterSurface) {
+            vec3 absWorldPos = hitWorldPos + vec3(worldUBO.cameraPos.xyz);
+            vec3 waterCoordNormal = baseGeoNormal.y >= 0.0 ? baseGeoNormal : -baseGeoNormal;
+            vec2 waterCoord = fftWaterSurfaceCoord(absWorldPos, dPduWorld, dPdvWorld, waterCoordNormal);
+            FftWaterSample waterSample = sampleFftWater(waterCoord, worldUBO.gameTime);
+            vec3 tangent, bitangent;
+            fftWaterStableBasis(baseGeoNormal, tangent, bitangent);
+            vec3 localWaterNormal = normalize(vec3(-waterSample.slope.x, waterSample.slope.y, 1.0));
+            mat.roughness = clamp(0.005 + 0.012 * min(length(waterSample.slope), 0.45), 0.005, 0.022);
+            shadingNormal = applyNormalMapToBasis(localWaterNormal, tangent, bitangent, baseGeoNormal, viewDir);
+        }
+    } else {
+        vec3 tangent = normalizeF(dPduWorld - geometricNormal * dot(geometricNormal, dPduWorld),
+                                  abs(geometricNormal.z) < 0.999 ? vec3(0.0, 0.0, 1.0) : vec3(1.0, 0.0, 0.0));
+        vec3 bitangent = normalizeF(cross(geometricNormal, tangent), dPdvWorld);
+        tangent = normalizeF(cross(bitangent, geometricNormal), tangent);
+        shadingNormal = applyNormalMapToBasis(mat.normal, tangent, bitangent, geometricNormal, viewDir);
+    }
+
+    mainRay.normal = shadingNormal;
+    outMat.albedoValue = albedoValue;
+    outMat.f0 = mat.f0;
+    outMat.roughness = mat.roughness;
+    outMat.metallic = mat.metallic;
+    outMat.transmission = mat.transmission;
+    outMat.ior = mat.ior;
+    outMat.emission = mat.emission;
+    rayStoreAux(mainRay, isWaterMaterial ? vec2(VPT_FFT_WATER_ORIGIN_BIAS, 1.0) : vec2(0.0));
+
+    float emissionFactor = (bounce == 0u) ? VPT_DIRECT_LIGHT_STRENGTH : VPT_INDIRECT_LIGHT_STRENGTH;
+    vec3 emissionRadiance = emissionFactor * tint * mat.emission * mainRay.throughput;
+    emissionRadiance += tint * albedoEmission * mainRay.throughput;
+    mainRay.radiance += emissionRadiance;
+
+    vec3 directLight = vec3(0.0);
+    if (worldUBO.skyType == 1) {
+        bool isOpaqueSurface = mat.transmission <= EPS;
+        vec3 lightDir = celestialSunDirection();
+        if (lightDir.y < 0.0) { lightDir = -lightDir; }
+        vec3 sampledLightDir = SampleVMF(mainRay.seed, lightDir, 3000.0);
+        float sampledLightNoL = dot(sampledLightDir, geometricNormal);
+        if (!isOpaqueSurface || sampledLightNoL > 0.0) {
+            float lightPdf;
+            vec3 lightBRDF = DisneyEval(mat, viewDir, shadingNormal, sampledLightDir, lightPdf);
+            if (lightPdf > 1e-6) {
+                ShadowRay shadowRay;
+                shadowRay.radiance = vec3(0.0);
+                shadowRay.throughput = vec3(1.0);
+                shadowRay.insideBoat = rayInsideBoat(mainRay) ? 1u : 0u;
+                shadowRay.pad0 = 0u;
+
+                vec3 visNormal = dot(sampledLightDir, geometricNormal) >= 0.0 ? geometricNormal : -geometricNormal;
+                vec3 shadowOrigin = hitWorldPos + visNormal * 0.0002;
+                uint shadowMask = WORLD_MASK | PLAYER_MASK;
+                if (VPT_CLOUD_MODE != 2u) { shadowMask |= CLOUD_MASK; }
+                traceShadowRayQuery(shadowOrigin, sampledLightDir, 0.0001, 1000.0, shadowMask, shadowRay);
+                directLight = mix(shadowRay.radiance * mainRay.throughput * lightBRDF, vec3(0.0), skyUBO.rainGradient);
+            }
+        }
+    }
+    mainRay.directLightRadiance = directLight;
+    mainRay.radiance += directLight;
+
+    bool isOpaqueSurface = mat.transmission <= EPS;
+    vec3 sampleDir;
+    float pdf;
+    uint lobeType;
+    vec3 bsdf;
+    if (isWaterMaterial && mat.transmission > EPS) {
+        vec3 incident = -viewDir;
+        vec3 waterNormal = shadingNormal;
+        vec3 waterUpNormal = waterNormal.y >= 0.0 ? waterNormal : -waterNormal;
+        float eta = dot(incident, waterUpNormal) < 0.0 ? (1.0 / mat.ior) : mat.ior;
+        float fresnel = clamp(DielectricFresnel(abs(dot(viewDir, waterNormal)), eta), 0.0, 1.0);
+        vec3 refractionDir = refract(incident, waterNormal, eta);
+        bool hasRefraction = dot(refractionDir, refractionDir) > 1e-6;
+        bool chooseReflection =
+            !hasRefraction ||
+            (VPT_TRANSPARENT_SPLIT_MODE != VPT_TRANSPARENT_SPLIT_MODE_DETERMINISTIC && rand(mainRay.seed) < fresnel);
+        if (chooseReflection) {
+            sampleDir = normalize(reflect(incident, waterNormal));
+            pdf = max(fresnel, 1e-4);
+            lobeType = 1u;
+            bsdf = vec3(fresnel);
+        } else {
+            sampleDir = normalize(refractionDir);
+            pdf = max(1.0 - fresnel, 1e-4);
+            lobeType = 2u;
+            bsdf = pow(max(albedoValue.rgb, vec3(0.0)), vec3(0.5)) * (1.0 - fresnel);
+        }
+    } else {
+        bsdf = DisneySample(mat, viewDir, shadingNormal, sampleDir, pdf, mainRay.seed, lobeType);
+    }
+
+    raySetLobeType(mainRay, lobeType);
+    raySetNoisy(mainRay, true);
+
+    if (pdf <= 1e-6 || max(bsdf.r, max(bsdf.g, bsdf.b)) <= 1e-6) {
+        raySetStop(mainRay, true);
+        return;
+    }
+    if (isOpaqueSurface && dot(sampleDir, geometricNormal) <= 0.0) {
+        raySetStop(mainRay, true);
+        return;
+    }
+
+    mainRay.throughput *= bsdf / max(pdf, 1e-4);
+    float bias = hasFftWaterSurface ? VPT_FFT_WATER_ORIGIN_BIAS : 0.0002;
+    vec3 exitNormal = dot(sampleDir, geometricNormal) >= 0.0 ? geometricNormal : -geometricNormal;
+    mainRay.origin = hitWorldPos + exitNormal * bias;
+    mainRay.direction = sampleDir;
+    raySetStop(mainRay, false);
+}
+
+void evalWaterMaskHit(vec3 rayOrigin,
+                      vec3 rayDir,
+                      float hitT,
+                      uint instanceID,
+                      uint geometryID,
+                      uint primitiveID,
+                      vec2 attribs,
+                      mat4x3 objToWorld4x3,
+                      inout MainRay mainRay) {
+    uint geometryBufferIndex = getGeometryBufferIndex(instanceID, geometryID);
+    vec3 worldPos = rayOrigin + rayDir * hitT;
+    if (hasValidGeometryBuffers(geometryBufferIndex)) {
+        uint i0, i1, i2;
+        PositionVertex p0, p1, p2;
+        loadTriangleIndices(geometryBufferIndex, primitiveID, i0, i1, i2);
+        loadTrianglePositions(geometryBufferIndex, i0, i1, i2, p0, p1, p2);
+        vec3 baryCoords = vec3(1.0 - (attribs.x + attribs.y), attribs.x, attribs.y);
+        vec3 localPos = baryCoords.x * p0.pos + baryCoords.y * p1.pos + baryCoords.z * p2.pos;
+        worldPos = objToWorld4x3 * vec4(localPos, 1.0);
+    }
+    mainRay.origin = worldPos + mainRay.direction * 0.001;
+    raySetInsideBoat(mainRay, true);
+    raySetContinue(mainRay, true);
+    mainRay.hitT = hitT;
+    mainRay.coneWidth += hitT * mainRay.coneSpread;
+}
+
+void evalCloudHit(vec3 rayOrigin,
+                  vec3 rayDir,
+                  float hitT,
+                  uint instanceID,
+                  uint geometryID,
+                  uint primitiveID,
+                  vec2 attribs,
+                  inout MainRay mainRay,
+                  out MaterialInfo outMat) {
+    outMat.albedoValue = vec4(1.0);
+    outMat.f0 = vec3(0.04);
+    outMat.roughness = 1.0;
+    outMat.metallic = 0.0;
+    outMat.transmission = 0.0;
+    outMat.ior = 1.0;
+    outMat.emission = 0.0;
+
+    uint geometryBufferIndex = getGeometryBufferIndex(instanceID, geometryID);
+    if (!hasValidGeometryBuffers(geometryBufferIndex)) {
+        raySetStop(mainRay, true);
+        mainRay.hitT = INF_DISTANCE;
+        return;
+    }
+
+    vec3 viewDir = -mainRay.direction;
+    uint i0, i1, i2;
+    MaterialVertex m0, m1, m2;
+    loadTriangleIndices(geometryBufferIndex, primitiveID, i0, i1, i2);
+    loadTriangleMaterial(geometryBufferIndex, i0, i1, i2, m0, m1, m2);
+
+    vec3 baryCoords = vec3(1.0 - (attribs.x + attribs.y), attribs.x, attribs.y);
+    vec3 worldPos = rayOrigin + rayDir * hitT;
+    uint coordinate = getCoordinate(m0.packedData);
+    vec3 normal = baryCoords.x * m0.norm + baryCoords.y * m1.norm + baryCoords.z * m2.norm;
+    if (coordinate == 1u) {
+        normal = normalizeF(mat3(worldUBO.cameraViewMatInv) * normal, vec3(0.0, 1.0, 0.0));
+    } else {
+        normal = normalizeF(normal, vec3(0.0, 1.0, 0.0));
+    }
+
+    vec4 colorLayer = hasColorLayer(m0.packedData) ?
+                          (baryCoords.x * m0.colorLayer + baryCoords.y * m1.colorLayer + baryCoords.z * m2.colorLayer) :
+                          vec4(1.0);
+    vec4 albedoSample = vec4(1.0);
+    if (hasTexture(m0.packedData) && m0.textureID < 4096u) {
+        vec2 textureUV = baryCoords.x * m0.textureUV + baryCoords.y * m1.textureUV + baryCoords.z * m2.textureUV;
+        albedoSample = sampleTexture(textures[nonuniformEXT(m0.textureID)], textureUV, false);
+    }
+
+    vec3 tint = albedoSample.rgb * colorLayer.rgb;
+    float alpha = albedoSample.a * colorLayer.a;
+
+    vec3 sunDir = celestialSunDirection();
+    vec3 sampledLightDir = sunDir;
+    if (sampledLightDir.y < 0.0) { sampledLightDir = -sampledLightDir; }
+
+    float ndotl = dot(normal, sampledLightDir);
+    float ndotv = dot(normal, viewDir);
+    float frontLit = max(ndotl, 0.0);
+    float wrappedLit = clamp((abs(ndotl) + 0.4) / 1.4, 0.0, 1.0);
+    float backLit = max(-ndotl, 0.0) * max(-ndotv, 0.0);
+    float cloudPhase = max(frontLit, max(wrappedLit * 0.6, backLit * 1.35));
+    vec3 lightBRDF = tint * (INV_PI * cloudPhase);
+
+    ShadowRay shadowRay;
+    shadowRay.radiance = vec3(0.0);
+    shadowRay.throughput = vec3(1.0);
+    shadowRay.insideBoat = 0u;
+    shadowRay.pad0 = 0u;
+    {
+        rayQueryEXT crq;
+        rayQueryInitializeEXT(crq, topLevelAS, gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
+                              WORLD_MASK, worldPos, 0.001, sampledLightDir, 1000.0);
+        rayQueryProceedEXT(crq);
+        if (rayQueryGetIntersectionTypeEXT(crq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
+            evalShadowMiss(worldPos, shadowRay);
+        }
+    }
+
+    float progress = skyUBO.rainGradient;
+    vec3 lightRadiance = shadowRay.radiance * mainRay.throughput * lightBRDF;
+    lightRadiance *= alpha * 0.65;
+
+    float dayFactor = smoothstep(-0.3, 0.3, sunDir.y);
+    vec3 skyAmbient = texture(skyFull, normalize(viewDir)).rgb;
+    vec3 rainyRadiance = mix(skyAmbient * 0.12, vec3(0.08), dayFactor);
+    vec3 wetCloudRadiance = lightRadiance * mix(0.2, 0.35, dayFactor) + rainyRadiance;
+    vec3 cloudRadiance = mix(lightRadiance, wetCloudRadiance, progress);
+    mainRay.radiance += cloudRadiance;
+
+    mainRay.hitT = hitT;
+    mainRay.normal = normal;
+    mainRay.directLightRadiance = cloudRadiance;
+    outMat.albedoValue = vec4(tint, alpha);
+    outMat.f0 = vec3(0.04);
+    outMat.roughness = 1.0;
+    outMat.metallic = 0.0;
+    outMat.transmission = 0.0;
+    outMat.ior = 1.0;
+    outMat.emission = 0.0;
+    raySetLobeType(mainRay, 0u);
+    raySetNoisy(mainRay, true);
+    raySetSkipFog(mainRay, true);
+    mainRay.hasPrevScenePos = 0u;
+    raySetStop(mainRay, true);
+}
+
+void traceMainRayQuery(uint rayFlags,
+                       uint mask,
+                       uint missId,
+                       float tMin,
+                       float tMax,
+                       inout MainRay mainRay,
+                       out MaterialInfo outMat) {
+    outMat.albedoValue = vec4(0.0);
+    outMat.f0 = vec3(0.0);
+    outMat.roughness = 1.0;
+    outMat.metallic = 0.0;
+    outMat.transmission = 0.0;
+    outMat.ior = 1.5;
+    outMat.emission = 0.0;
+
+    vec3 rayOrigin = mainRay.origin;
+    vec3 rayDir = mainRay.direction;
+
+    bool hitTriangle = false;
+    uint hitInstanceID = 0u;
+    uint hitGeometryID = 0u;
+    uint hitPrimitiveID = 0u;
+    vec2 hitAttribs = vec2(0.0);
+    float hitT = INF_DISTANCE;
+    mat4x3 hitObjToWorld = mat4x3(1.0);
+    mat4x3 hitWorldToObj = mat4x3(1.0);
+
+    {
+        rayQueryEXT rq;
+        rayQueryInitializeEXT(rq, topLevelAS, rayFlags, mask, rayOrigin, tMin, rayDir, tMax);
+
+        int rqStepCount = 0;
+        while (rayQueryProceedEXT(rq)) {
+            if (++rqStepCount > 32) { rayQueryTerminateEXT(rq); break; }
+            if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+                uint instanceID = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false);
+                uint geometryID = rayQueryGetIntersectionGeometryIndexEXT(rq, false);
+                uint primitiveID = rayQueryGetIntersectionPrimitiveIndexEXT(rq, false);
+                vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+
+                uint instanceMask = loadInstanceMask(instanceID);
+                if ((instanceMask & BOAT_WATER_MASK) != 0u) {
+                    rayQueryConfirmIntersectionEXT(rq);
+                    continue;
+                }
+
+                if ((instanceMask & CLOUD_MASK) != 0u) {
+                    if (VPT_CLOUD_MODE != 1u) { continue; }
+                    uint cGeoBuf = getGeometryBufferIndex(instanceID, geometryID);
+                    if (!hasValidGeometryBuffers(cGeoBuf)) { continue; }
+                    uint ci0, ci1, ci2;
+                    loadTriangleIndices(cGeoBuf, primitiveID, ci0, ci1, ci2);
+                    uvec2 cFlagsTex = loadMaterialFlagsAndTexture(cGeoBuf, ci0);
+                    uint cPacked = cFlagsTex.x;
+                    uint cTexID = cFlagsTex.y;
+                    vec3 cBary = vec3(1.0 - (bary.x + bary.y), bary.x, bary.y);
+                    float cAlpha = hasColorLayer(cPacked) ?
+                                       (cBary.x * loadVertexColorRGBA(cGeoBuf, ci0).a +
+                                        cBary.y * loadVertexColorRGBA(cGeoBuf, ci1).a +
+                                        cBary.z * loadVertexColorRGBA(cGeoBuf, ci2).a) :
+                                       1.0;
+                    if (hasTexture(cPacked) && cTexID < 4096u) {
+                        vec2 cUv = cBary.x * loadVertexTextureUV(cGeoBuf, ci0) +
+                                   cBary.y * loadVertexTextureUV(cGeoBuf, ci1) +
+                                   cBary.z * loadVertexTextureUV(cGeoBuf, ci2);
+                        cAlpha *= sampleTexture(textures[nonuniformEXT(cTexID)], cUv, false).a;
+                    }
+                    cAlpha = resolveSurfaceAlpha(cAlpha, getAlphaMode(cPacked));
+                    if (cAlpha < 0.01) { continue; }
+                    rayQueryConfirmIntersectionEXT(rq);
+                    continue;
+                }
+
+                if (worldUBO.vistaDistanceBlocks != 0u) {
+                    mat4x3 candObjToWorld = rayQueryGetIntersectionObjectToWorldEXT(rq, false);
+                    if (isVistaCoveredRQ(worldUBO, instanceID, geometryID, primitiveID, bary, candObjToWorld[3])) {
+                        continue;
+                    }
+                }
+
+                uint geometryBufferIndex = getGeometryBufferIndex(instanceID, geometryID);
+                if (!hasValidGeometryBuffers(geometryBufferIndex)) { continue; }
+                uint i0, i1, i2;
+                loadTriangleIndices(geometryBufferIndex, primitiveID, i0, i1, i2);
+                uvec2 flagsTex = loadMaterialFlagsAndTexture(geometryBufferIndex, i0);
+                uint packedData = flagsTex.x;
+                uint textureID = flagsTex.y;
+                uint alphaMode = getAlphaMode(packedData);
+                vec3 baryCoords = vec3(1.0 - (bary.x + bary.y), bary.x, bary.y);
+
+                float colorLayerAlpha = hasColorLayer(packedData) ?
+                                            (baryCoords.x * loadVertexColorRGBA(geometryBufferIndex, i0).a +
+                                             baryCoords.y * loadVertexColorRGBA(geometryBufferIndex, i1).a +
+                                             baryCoords.z * loadVertexColorRGBA(geometryBufferIndex, i2).a) :
+                                            1.0;
+                vec2 uv = vec2(0.0);
+                float lod = 0.0;
+                vec4 texSample = vec4(1.0);
+                bool useTex = hasTexture(packedData) && textureID < 4096u;
+                if (useTex) {
+                    vec2 uv0 = loadVertexTextureUV(geometryBufferIndex, i0);
+                    vec2 uv1 = loadVertexTextureUV(geometryBufferIndex, i1);
+                    vec2 uv2 = loadVertexTextureUV(geometryBufferIndex, i2);
+                    uv = baryCoords.x * uv0 + baryCoords.y * uv1 + baryCoords.z * uv2;
+                    {
+                        float candT = rayQueryGetIntersectionTEXT(rq, false);
+                        float coneRadiusWorld = mainRay.coneWidth + candT * mainRay.coneSpread;
+                        PositionVertex p0, p1, p2;
+                        loadTrianglePositions(geometryBufferIndex, i0, i1, i2, p0, p1, p2);
+                        vec3 dposdu, dposdv;
+                        computedposduDv(p0.pos, p1.pos, p2.pos, uv0, uv1, uv2, dposdu, dposdv);
+                        lod = lodWithCone(textures[nonuniformEXT(textureID)], uv, coneRadiusWorld, dposdu, dposdv);
+                    }
+                    texSample = sampleTexture(textures[nonuniformEXT(textureID)], uv, lod, false);
+                }
+
+                float alpha;
+                if ((packedData & TEXT_MATERIAL_BIT) != 0u) {
+                    alpha = resolveTextCoverage(texSample, useTex, colorLayerAlpha, getPostTextMode(packedData));
+                } else {
+                    alpha = colorLayerAlpha;
+                    if (useTex) {
+                        alpha *= resolveSurfaceTextureColor(texSample, alphaMode).a;
+                    }
+                    alpha = resolveSurfaceAlpha(alpha, alphaMode);
+                }
+                if (alpha < 0.05) { continue; }
+
+                bool skipWater = rayIgnoreWaterSelf(mainRay) || rayInsideBoat(mainRay);
+                if (skipWater) {
+                    if (hasWaterMatFast(packedData, textureID)) { continue; }
+                    if (useTex) {
+                        int flagTextureID = mapping.entries[textureID].flag;
+                        if (flagTextureID >= 0) {
+                            ivec4 flags = ivec4(round(sampleTexture(textures[nonuniformEXT(flagTextureID)], uv, ceil(lod), false) * 255.0));
+                            if ((flags.r & 0x1) > 0) { continue; }
+                        }
+                    }
+                }
+
+                rayQueryConfirmIntersectionEXT(rq);
+            }
+        }
+
+        if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT) {
+            hitTriangle = true;
+            hitInstanceID = rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true);
+            hitGeometryID = rayQueryGetIntersectionGeometryIndexEXT(rq, true);
+            hitPrimitiveID = rayQueryGetIntersectionPrimitiveIndexEXT(rq, true);
+            hitAttribs = rayQueryGetIntersectionBarycentricsEXT(rq, true);
+            hitT = rayQueryGetIntersectionTEXT(rq, true);
+            hitObjToWorld = rayQueryGetIntersectionObjectToWorldEXT(rq, true);
+            hitWorldToObj = rayQueryGetIntersectionWorldToObjectEXT(rq, true);
+        }
+    }
+
+    if (hitTriangle) {
+        uint instanceMask = loadInstanceMask(hitInstanceID);
+        if ((instanceMask & BOAT_WATER_MASK) != 0u) {
+            evalWaterMaskHit(rayOrigin, rayDir, hitT, hitInstanceID, hitGeometryID, hitPrimitiveID, hitAttribs, hitObjToWorld, mainRay);
+        } else if ((instanceMask & CLOUD_MASK) != 0u) {
+            evalCloudHit(rayOrigin, rayDir, hitT, hitInstanceID, hitGeometryID, hitPrimitiveID, hitAttribs, mainRay, outMat);
+        } else {
+            evalDefaultHit(rayOrigin, rayDir, hitT, hitInstanceID, hitGeometryID, hitPrimitiveID, hitAttribs, hitObjToWorld, hitWorldToObj,
+                           mainRay, outMat);
+        }
+    } else {
+        if (missId == VPT_HAND_MISS_INDEX) {
+            mainRay.hitT = INF_DISTANCE;
+            raySetStop(mainRay, true);
+        } else {
+            evalWorldMiss(rayOrigin, rayDir, mainRay);
+        }
+    }
+}
+
+void initMainRay(vec3 origin, vec3 direction, uint seed, float coneSpread, out MainRay ray) {
+    ray.origin = origin;
+    ray.hitT = 0.0;
+    ray.direction = direction;
+    ray.seed = xxhash32(uvec3(gl_GlobalInvocationID.x, gl_GlobalInvocationID.y, seed));
+    ray.radiance = vec3(0.0);
+    ray.coneWidth = 0.0;
+    ray.throughput = vec3(1.0);
+    ray.coneSpread = coneSpread;
+    ray.stateBits = 0u;
+    raySetBounce(ray, 0u);
+    ray.prevScenePos = vec3(0.0);
+    ray.hasPrevScenePos = 0u;
+    ray.normal = vec3(0.0);
+    ray.directLightRadiance = vec3(0.0);
+    ray.pad0 = 0u;
+}
+
+void resetMainRay(inout MainRay ray, int bounce) {
+    raySetBounce(ray, uint(bounce));
+    ray.hitT = 0.0;
+    raySetStop(ray, false);
+    raySetContinue(ray, false);
+    raySetNoisy(ray, false);
+    raySetSkipFog(ray, false);
+    ray.prevScenePos = vec3(0.0);
+    ray.hasPrevScenePos = 0u;
+    ray.normal = vec3(0.0);
+    raySetLobeType(ray, 0u);
+    ray.directLightRadiance = vec3(0.0);
+    ray.pad0 = 0u;
+}
+
+void preparePrimary(int step, int isHand, out float len, out uint mask, out uint missId) {
+    if (isHand == 0) {
+        missId = step == 0 ? VPT_WORLD_MISS_INDEX : VPT_WORLD_NO_VOLUMETRIC_MISS_INDEX;
+        len = (step <= 1) ? max(1000.0, float(worldUBO.vistaDistanceBlocks)) : 384.0;
+        if (step == 0 && worldUBO.isFirstPerson > 0) {
+            mask = WORLD_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK | BOAT_WATER_MASK;
+        } else if (step <= 1) {
+            mask = WORLD_MASK | PLAYER_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK | BOAT_WATER_MASK;
+        } else {
+            mask = WORLD_MASK | PLAYER_MASK | FISHING_BOBBER_MASK | BOAT_WATER_MASK;
+        }
+    } else {
+        if (step == 0) {
+            len = 10.0;
+            mask = HAND_MASK;
+            missId = VPT_HAND_MISS_INDEX;
+        } else {
+            len = 384.0;
+            mask = WORLD_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK | BOAT_WATER_MASK;
+            missId = VPT_WORLD_NO_VOLUMETRIC_MISS_INDEX;
+        }
+    }
+}
+
+void prepareSecondary(int bounce, int isHand, out float len, out uint mask) {
+    if (bounce <= 1) {
+        len = max(1000.0, float(worldUBO.vistaDistanceBlocks));
+        if (isHand == 0 && !(bounce == 0 && worldUBO.isFirstPerson > 0)) {
+            mask = WORLD_MASK | PLAYER_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK;
+        } else {
+            mask = WORLD_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK;
+        }
+    } else {
+        len = 384.0;
+        mask = WORLD_MASK | PLAYER_MASK | FISHING_BOBBER_MASK;
+    }
+}
+
+void tracePrimary(vec3 eyePos, vec3 orgDirection, uint rayFlags, int isHand, inout MainRay rayState, out FirstHitPayload firstHit) {
+    firstHit.hitSky = false;
+    firstHit.surfaceDepth = INF_DISTANCE;
+    firstHit.viewDepth = INF_DISTANCE;
+    firstHit.firstHitLinearDepth = INF_DISTANCE;
+    firstHit.tracedDistance = 0.0;
+    firstHit.startBounce = 0;
+    firstHit.incomingDirection = vec3(0.0);
+    firstHit.outgoingDirection = vec3(0.0);
+    firstHit.normal = vec3(0.0);
+    firstHit.worldPos = vec3(0.0);
+
+    bool surfaceDepthSampled = false;
+    for (int step = 0; step < VPT_PRIMARY_TRACE_STEP_LIMIT; ++step) {
+        resetMainRay(rayState, step);
+        float len;
+        uint mask;
+        uint missId;
+        preparePrimary(step, isHand, len, mask, missId);
+
+        vec3 tracedOrigin = rayState.origin;
+        vec3 tracedDirection = rayState.direction;
+        MaterialInfo stepMat;
+        traceMainRayQuery(rayFlags, mask, missId, 0.0001, len, rayState, stepMat);
+
+        if (!surfaceDepthSampled) {
+            firstHit.surfaceDepth = rayState.hitT;
+            surfaceDepthSampled = true;
+            if (rayState.hitT != INF_DISTANCE) {
+                vec3 hitPos = eyePos + orgDirection * rayState.hitT;
+                hitPos -= worldUBO.cameraViewMatInv[3].xyz;
+                firstHit.firstHitLinearDepth = -(mat3(worldUBO.cameraEffectedViewMat) * hitPos).z;
+            }
+        }
+
+        if (rayState.hitT == INF_DISTANCE) {
+            firstHit.hitSky = true;
+            firstHit.startBounce = step + 1;
+            return;
+        }
+
+        firstHit.tracedDistance += rayState.hitT;
+        firstHit.startBounce = step + 1;
+        firstHit.mat = stepMat;
+
+        if (rayShouldContinue(rayState)) { continue; }
+
+        firstHit.incomingDirection = tracedDirection;
+        firstHit.outgoingDirection = rayState.direction;
+        firstHit.normal = rayState.normal;
+        firstHit.worldPos = tracedOrigin + tracedDirection * rayState.hitT;
+        break;
+    }
+
+    vec3 virtualOrigin = eyePos + orgDirection * firstHit.tracedDistance;
+    firstHit.viewDepth = -(worldUBO.cameraEffectedViewMat * vec4(virtualOrigin, 1.0)).z;
+}
+
+bool initTransparent(MainRay rayState,
+                     MaterialInfo mat,
+                     vec3 incomingDirection,
+                     vec3 normal,
+                     vec3 worldPos,
+                     uint branchSalt,
+                     bool isReflection,
+                     out MainRay branchRay) {
+    vec3 incident = normalize(incomingDirection);
+    vec3 viewDir = -incident;
+    float eta = dot(viewDir, normal) > 0.0 ? (1.0 / mat.ior) : mat.ior;
+    float fresnel = clamp(DielectricFresnel(abs(dot(viewDir, normal)), eta), 0.0, 1.0);
+
+    vec3 branchDirection = isReflection ? reflect(incident, normal) : refract(incident, normal, eta);
+    if (dot(branchDirection, branchDirection) <= 1e-6) { return false; }
+    branchDirection = normalize(branchDirection);
+
+    vec3 branchThroughput =
+        isReflection ? vec3(fresnel) : pow(max(mat.albedoValue.rgb, vec3(0.0)), vec3(0.5)) * (1.0 - fresnel);
+    if (max(branchThroughput.r, max(branchThroughput.g, branchThroughput.b)) <= 1e-6) { return false; }
+
+    vec2 branchAux = rayLoadAux(rayState);
+    bool isWaterSurface = branchAux.y > 0.5;
+    float originBias = isWaterSurface ? max(branchAux.x, 0.0002) : 0.0001;
+
+    branchRay = rayState;
+    branchRay.origin = worldPos + (dot(branchDirection, normal) > 0.0 ? normal : -normal) * originBias;
+    branchRay.direction = branchDirection;
+    branchRay.radiance = vec3(0.0);
+    branchRay.throughput = branchThroughput;
+    branchRay.hitT = 0.0;
+    branchRay.seed = xxhash32(uvec3(rayState.seed, branchSalt, worldUBO.seed));
+    raySetStop(branchRay, false);
+    raySetContinue(branchRay, false);
+    raySetNoisy(branchRay, false);
+    branchRay.prevScenePos = vec3(0.0);
+    branchRay.hasPrevScenePos = 0u;
+    branchRay.normal = vec3(0.0);
+    raySetLobeType(branchRay, isReflection ? 1u : 2u);
+    raySetIgnoreWaterSelf(branchRay, isWaterSurface);
+    branchRay.directLightRadiance = vec3(0.0);
+    return true;
+}
+
+void traceSecondary(inout MainRay rayState,
+                    int startBounce,
+                    int isHand,
+#if SHARC_QUERY && USE_SHARC
+                    SharcParameters sharcParameters,
+#endif
+                    out bool hasSecondHit,
+                    out float secondHitDistance) {
+    bool isPrimaryCameraPath = true;
+    hasSecondHit = false;
+    secondHitDistance = 0.0;
+
+    for (int b = startBounce; b < VPT_NUM_RAY_BOUNCES; b++) {
+        if (rayShouldStop(rayState)) { break; }
+
+        uint mask;
+        float len;
+        resetMainRay(rayState, b);
+        prepareSecondary(b, isHand, len, mask);
+
+        vec3 tracedOrigin = rayState.origin;
+        vec3 tracedDirection = rayState.direction;
+        MaterialInfo bounceMat;
+        traceMainRayQuery(VPT_RAY_FLAGS, mask, VPT_WORLD_NO_VOLUMETRIC_MISS_INDEX, 0.001, len, rayState, bounceMat);
+        raySetIgnoreWaterSelf(rayState, false);
+
+        if (b == startBounce) {
+            secondHitDistance = rayState.hitT;
+            hasSecondHit = rayState.hitT != INF_DISTANCE;
+        }
+
+        if (rayState.hitT != INF_DISTANCE) {
+#if SHARC_QUERY && USE_SHARC
+            vec3 hitWorldPos = tracedOrigin + tracedDirection * rayState.hitT;
+            vec3 positionWorld = hitWorldPos + vec3(worldUBO.cameraPos.xyz);
+            if (sharcAllowQuery(isPrimaryCameraPath, rayState.hitT, bounceMat.roughness, rayState.coneWidth,
+                                rayLobeType(rayState), sharcParameters, positionWorld)) {
+                SharcHitData sharcHitData;
+                sharcHitData.positionWorld = positionWorld;
+                sharcHitData.normalWorld = rayState.normal;
+                vec3 cachedRadiance = vec3(0.0);
+                if (SharcGetCachedRadiance(sharcParameters, sharcHitData, cachedRadiance, false)) {
+                    rayState.radiance += cachedRadiance * rayState.throughput;
+                    break;
+                }
+            }
+#endif
+            bool isPerfectMirrorOrTransparent = (bounceMat.roughness < 0.02) && (rayLobeType(rayState) != 0u);
+            if (!isPerfectMirrorOrTransparent) { isPrimaryCameraPath = false; }
+        }
+
+        if (b > 2) {
+            float maxComponent = max(rayState.throughput.r, max(rayState.throughput.g, rayState.throughput.b));
+            float rrProbability = min(maxComponent, 0.9);
+            if (rand(rayState.seed) > rrProbability) { break; }
+            rayState.throughput /= rrProbability;
+        }
+    }
+}
+
+#if USE_SHARC && SHARC_UPDATE
+void traceSharcUpdate(vec2 resolution, vec3 origin, vec3 direction, float fovY, float fovX, uint rayFlags) {
+    SharcParameters sharcParameters = makeSharcParameters();
+    SharcState sharcState;
+    SharcInit(sharcState);
+
+    MainRay updateRay;
+    initMainRay(origin, direction, worldUBO.seed ^ sharcConfig.frameIndex, coneSpreadFromFov(fovY, fovX, resolution),
+                updateRay);
+
+    for (int b = 0; b < VPT_NUM_RAY_BOUNCES; ++b) {
+        resetMainRay(updateRay, b);
+        updateRay.throughput = vec3(1.0);
+        updateRay.radiance = vec3(0.0);
+
+        uint mask = WORLD_MASK | PLAYER_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK;
+        if (b > 1) {
+            mask = WORLD_MASK | PLAYER_MASK | FISHING_BOBBER_MASK | CLOUD_MASK;
+        } else if (b == 0 && worldUBO.isFirstPerson > 0) {
+            mask = WORLD_MASK | FISHING_BOBBER_MASK | WEATHER_MASK | PARTICLE_MASK | CLOUD_MASK;
+        }
+        float len = (b <= 1) ? max(1000.0, float(worldUBO.vistaDistanceBlocks)) : 384.0;
+
+        vec3 tracedOrigin = updateRay.origin;
+        vec3 tracedDirection = updateRay.direction;
+        MaterialInfo hitMat;
+        traceMainRayQuery(rayFlags, mask, VPT_WORLD_NO_VOLUMETRIC_MISS_INDEX, 0.0001, len, updateRay, hitMat);
+
+        if (updateRay.hitT == INF_DISTANCE) {
+            SharcUpdateMiss(sharcParameters, sharcState, updateRay.radiance);
+            break;
+        }
+
+        if (hitMat.transmission > 0.95) {
+            updateRay.throughput = vec3(1.0);
+            updateRay.radiance = vec3(0.0);
+            if (rayShouldStop(updateRay)) { break; }
+            continue;
+        }
+
+        SharcHitData sharcHitData;
+        sharcHitData.positionWorld = tracedOrigin + tracedDirection * updateRay.hitT + vec3(worldUBO.cameraPos.xyz);
+        sharcHitData.normalWorld = updateRay.normal;
+        bool accepted = SharcUpdateHit(sharcParameters, sharcState, sharcHitData, updateRay.radiance, rand(updateRay.seed));
+        if (!accepted) { break; }
+
+        SharcSetThroughput(sharcState, max(updateRay.throughput, vec3(0.0)));
+        updateRay.throughput = vec3(1.0);
+        updateRay.radiance = vec3(0.0);
+        if (rayShouldStop(updateRay)) { break; }
+    }
+}
+#endif
+
+#if VPT_VOLUMETRIC_LIGHT_MODE != 0
+bool finiteFloat(float value) {
+    return !isnan(value) && !isinf(value);
+}
+
+bool finiteVec3(vec3 value) {
+    return !any(isnan(value)) && !any(isinf(value));
+}
+
+float volumetricLightLuminance(vec3 value) {
+    return dot(value, vec3(0.2126, 0.7152, 0.0722));
+}
+
+float henyeyGreenstein(float cosTheta, float g) {
+    float gg = g * g;
+    float denom = max(1.0 + gg - 2.0 * g * cosTheta, 1e-4);
+    return (1.0 - gg) * INV_4_PI / (denom * sqrt(denom));
+}
+
+float volumetricMediumMaxDistance() {
+    return clamp(VPT_VOLUMETRIC_LIGHT_MAX_DISTANCE, 32.0, 320.0);
+}
+
+float volumetricAirDensityFade(float t) {
+    float fogStart = max(worldUBO.fogStart, 0.0);
+    float fogRange = max(worldUBO.fogEnd - worldUBO.fogStart, 1.0);
+    float rampLength = clamp(fogRange * 0.08, 4.0, 24.0);
+    float sunHeight = abs(celestialSunDirection().y);
+    float baseDensity = mix(0.80, 0.50, smoothstep(0.05, 0.35, sunHeight));
+    return mix(baseDensity, 1.0, smoothstep(fogStart, fogStart + rampLength, t));
+}
+
+vec3 applySampledLightChroma(vec3 lightRadiance, vec3 lightDir) {
+    float lightLum = volumetricLightLuminance(max(lightRadiance, vec3(0.0)));
+    vec3 sampledRadiance = max(texture(skyFull, lightDir).rgb, vec3(0.0));
+    float sampledLum = volumetricLightLuminance(sampledRadiance);
+    if (!finiteFloat(lightLum) || !finiteFloat(sampledLum) || lightLum <= 1e-6 || sampledLum <= 1e-6) {
+        return lightRadiance;
+    }
+    vec3 sampledChroma = sampledRadiance * (lightLum / sampledLum);
+    return mix(lightRadiance, sampledChroma, 0.65);
+}
+
+vec3 sampleVolumetricDirectionalLight(vec3 position, vec3 lightDir, bool insideBoat) {
+    ShadowRay shadowRay;
+    shadowRay.radiance = vec3(0.0);
+    shadowRay.throughput = vec3(1.0);
+    shadowRay.insideBoat = insideBoat ? 1u : 0u;
+    shadowRay.pad0 = 0u;
+
+    uint shadowMask = WORLD_MASK | PLAYER_MASK;
+    if (VPT_CLOUD_MODE == 1u) { shadowMask |= CLOUD_MASK; }
+    vec3 origin = position + lightDir * 0.02;
+    traceShadowRayQuery(origin, lightDir, 0.001, max(1000.0, float(worldUBO.vistaDistanceBlocks)), shadowMask, shadowRay);
+    return applySampledLightChroma(shadowRay.radiance, lightDir) * (1.0 - skyUBO.rainGradient);
+}
+
+void volumetricAirMedium(float cosTheta, out vec3 sigmaS, out vec3 sigmaT) {
+    float mieG = clamp(VPT_ATMOSPHERE_MIE_G, -0.2, 0.85);
+    float miePhase = min(henyeyGreenstein(cosTheta, mieG), 4.0);
+    float rPhase = 3.0 * INV_4_PI * 0.25 * (1.0 + cosTheta * cosTheta);
+    float fogPhase = mix(INV_4_PI, miePhase, 0.75);
+    float fogRange = max(worldUBO.fogEnd - worldUBO.fogStart, 1.0);
+    float fogDensity = max(2.0 / fogRange, 0.0) * 0.02;
+
+    vec3 betaR = VPT_ATMOSPHERE_BETA_R * 18.0;
+    vec3 betaM = VPT_ATMOSPHERE_BETA_M * mix(18.0, 54.0, skyUBO.rainGradient);
+    sigmaS = betaR * rPhase + betaM * miePhase + vec3(fogDensity * fogPhase);
+    sigmaT = betaR + betaM * 1.15 + vec3(fogDensity);
+}
+
+vec3 segmentIntegral(vec3 sigmaT, vec3 segmentTransmittance, float stepLength) {
+    return vec3(sigmaT.r > 1e-6 ? (1.0 - segmentTransmittance.r) / sigmaT.r : stepLength,
+                sigmaT.g > 1e-6 ? (1.0 - segmentTransmittance.g) / sigmaT.g : stepLength,
+                sigmaT.b > 1e-6 ? (1.0 - segmentTransmittance.b) / sigmaT.b : stepLength);
+}
+
+vec3 softClampVolumetricLight(vec3 value) {
+    if (!finiteVec3(value)) { return vec3(0.0); }
+    float limit = max(VPT_VOLUMETRIC_LIGHT_LUMINANCE_LIMIT, 1e-4);
+    float lum = volumetricLightLuminance(max(value, vec3(0.0)));
+    if (lum <= 1e-6) { return vec3(0.0); }
+    float knee = limit * 0.25;
+    if (lum <= knee) { return value; }
+    float range = max(limit - knee, 1e-4);
+    float compressedLum = min(knee + range * (1.0 - exp(-(lum - knee) / range)), limit);
+    return value * (compressedLum / lum);
+}
+
+float volumetricStepLength(float t, float endDistance) {
+    float nearStep = max(VPT_VOLUMETRIC_LIGHT_NEAR_STEP_SIZE, 0.25);
+    float farStep = max(VPT_VOLUMETRIC_LIGHT_FAR_STEP_SIZE, nearStep);
+    float growStart = min(24.0, endDistance * 0.30);
+    float growEnd = max(growStart + 8.0, endDistance * 0.75);
+    float growth = smoothstep(growStart, growEnd, t);
+    return mix(nearStep, farStep, growth);
+}
+
+void integrateVolumetricFog(
+    vec3 origin, vec3 rayDir, float endDistance, bool insideBoat, out vec3 transmittance, out vec3 radiance) {
+    transmittance = vec3(1.0);
+    radiance = vec3(0.0);
+
+    float maxDistance = volumetricMediumMaxDistance();
+    endDistance = min(endDistance, maxDistance);
+    if (!finiteFloat(endDistance) || endDistance <= 0.05) { return; }
+
+    vec3 lightDir = celestialSunDirection();
+    if (lightDir.y < 0.0) { lightDir = -lightDir; }
+
+    float cosTheta = clamp(dot(rayDir, lightDir), -1.0, 1.0);
+    vec3 sigmaS, sigmaT;
+    volumetricAirMedium(cosTheta, sigmaS, sigmaT);
+
+    float marchT = 0.0;
+    uint seed = xxhash32(uvec3(uint(gl_GlobalInvocationID.x), uint(gl_GlobalInvocationID.y), worldUBO.seed ^ 0xBB67AE85u));
+    for (int i = 0; i < VPT_VOLUMETRIC_LIGHT_MAX_STEPS && marchT < endDistance; ++i) {
+        float remainingDistance = endDistance - marchT;
+        float baseStepLength = volumetricStepLength(marchT, endDistance);
+        float stepLength = min(baseStepLength, remainingDistance);
+        float jitter = clamp(0.5 + (rand(seed) - 0.5) * 0.70, 0.15, 0.85);
+        float t = marchT + stepLength * jitter;
+        vec3 position = origin + rayDir * t;
+        vec3 lightRadiance = sampleVolumetricDirectionalLight(position, lightDir, insideBoat);
+
+        float densityScale = volumetricAirDensityFade(t);
+        float shaftDistanceFade = 1.0 - smoothstep(maxDistance * 0.45, maxDistance, t);
+        float scatteringStrength = max(VPT_VOLUMETRIC_LIGHT_SCATTERING_STRENGTH, 0.0);
+        vec3 localSigmaS = sigmaS * densityScale * scatteringStrength * shaftDistanceFade;
+        vec3 localSigmaT = sigmaT * densityScale * 0.45;
+        vec3 segmentTransmittance = exp(-localSigmaT * stepLength);
+        vec3 segment = segmentIntegral(localSigmaT, segmentTransmittance, stepLength);
+        radiance += transmittance * lightRadiance * localSigmaS * segment;
+        transmittance *= segmentTransmittance;
+        marchT += stepLength;
+
+        if (max(transmittance.r, max(transmittance.g, transmittance.b)) < 1e-3) { break; }
+    }
+
+    radiance = softClampVolumetricLight(radiance);
+    transmittance = clamp(transmittance, vec3(0.0), vec3(1.0));
+}
+
+#endif
+void main() {
+    ivec2 resolutionInt = imageSize(outputImage);
+    ivec2 pixel = ivec2(gl_GlobalInvocationID.xy);
+#if SHARC_UPDATE && USE_SHARC
+    ivec2 block = pixel;
+    uint downsampleFactor = max(sharcConfig.updateDownsampleFactor, 1u);
+    uint blockHash = xxhash32(uvec3(uint(block.x), uint(block.y), sharcConfig.frameIndex ^ worldUBO.seed));
+    ivec2 selectedOffset =
+        ivec2(int(blockHash % downsampleFactor), int((blockHash / downsampleFactor) % downsampleFactor));
+    pixel = block * int(downsampleFactor) + selectedOffset;
+#endif
+    if (pixel.x >= resolutionInt.x || pixel.y >= resolutionInt.y) { return; }
+
+    vec2 resolution = vec2(resolutionInt);
+    vec2 pixelCenter = vec2(pixel) + 0.5 + worldUBO.cameraJitter;
+
+    float fovY = fovYFromProj(worldUBO.cameraProjMat);
+    float fovX = fovXFromProj(worldUBO.cameraProjMat);
+
+    vec2 ndc = pixelCenter / resolution * 2.0 - 1.0;
+    vec4 viewNear = worldUBO.cameraProjMatInv * vec4(ndc, 0.0, 1.0);
+    viewNear /= viewNear.w;
+
+    vec3 origin = vec3(worldUBO.cameraEffectedViewMatInv * vec4(0.0, 0.0, 0.0, 1.0));
+    const vec3 eyePos = origin;
+    vec3 direction = normalize(vec3(worldUBO.cameraEffectedViewMatInv * vec4(viewNear.xyz, 0.0)));
+    const vec3 orgDirection = direction;
+
+    const uint rayFlags = VPT_RAY_FLAGS;
+#if USE_SHARC && SHARC_UPDATE
+    traceSharcUpdate(resolution, origin, direction, fovY, fovX, rayFlags);
+    return;
+#endif
+#if SHARC_QUERY && USE_SHARC
+    SharcParameters sharcParameters = makeSharcParameters();
+#endif
+
+    MainRay worldRay;
+    initMainRay(origin, direction, worldUBO.seed, coneSpreadFromFov(fovY, fovX, resolution), worldRay);
+    FirstHitPayload worldFirstHit;
+    tracePrimary(eyePos, orgDirection, rayFlags, 0, worldRay, worldFirstHit);
+
+    MainRay handRay;
+    initMainRay(origin, direction, worldUBO.seed ^ 0x9E3779B9u, coneSpreadFromFov(fovY, fovX, resolution), handRay);
+    FirstHitPayload handFirstHit;
+    tracePrimary(eyePos, orgDirection, rayFlags, 1, handRay, handFirstHit);
+
+    int isHand = 0;
+    FirstHitPayload selectedFirstHit = worldFirstHit;
+    MainRay mainRay = worldRay;
+    if (handFirstHit.surfaceDepth != INF_DISTANCE) {
+        isHand = 1;
+        selectedFirstHit = handFirstHit;
+        mainRay = handRay;
+    }
+
+    bool hitSky = selectedFirstHit.hitSky;
+    uint segmentationCategory =
+        isHand != 0 ? SEGMENTATION_CATEGORY_SKIP : (hitSky ? SEGMENTATION_CATEGORY_SKY : SEGMENTATION_CATEGORY_SURFACE);
+    if (isHand == 0 && hitSky && isCelestialBillboardVisible(orgDirection)) {
+        segmentationCategory |= SEGMENTATION_CATEGORY_CELESTIAL;
+    }
+    imageStore(segmentationMaskImage, pixel, uvec4(segmentationCategory, 0u, 0u, 0u));
+
+    float postStarCloudTransmittance = hitSky ? clamp(mainRay.directLightRadiance.x, 0.0, 1.0) : 1.0;
+    float viewDepth = selectedFirstHit.viewDepth;
+    int startBounce = selectedFirstHit.startBounce;
+    vec3 firstHitIncomingDirection = selectedFirstHit.incomingDirection;
+    vec3 firstHitOutgoingDirection = selectedFirstHit.outgoingDirection;
+    vec3 firstHitNormal = selectedFirstHit.normal;
+    vec3 firstHitWorldPos = selectedFirstHit.worldPos;
+    float surfaceDepth = selectedFirstHit.surfaceDepth;
+
+    imageStore(firstHitDepthImage, pixel, vec4(selectedFirstHit.firstHitLinearDepth));
+
+    vec3 cameraDelta = vec3(worldUBO.cameraPos.xyz - lastWorldUBO.cameraPos.xyz);
+    mat4 prevRelativeMVP = lastWorldUBO.cameraProjMat * lastWorldUBO.cameraEffectedViewMat;
+
+    bool psrHitSky = false;
+    vec3 psrHitPosition = vec3(0.0);
+    bool hasSecondHit = false;
+    float distFirstToSecond = 0.0;
+    bool isFirstHitNoisy = false;
+    bool isFirstHitDiffuse = false;
+    bool isFirstHitRefraction = false;
+    bool isFirstHitTransparent = false;
+    vec3 firstHitEmission = vec3(0.0);
+    vec3 firstHitDirectRadiance = vec3(0.0);
+    vec3 firstHitIndirectRadiance = vec3(0.0);
+    vec3 transparentReflectionRadiance = vec3(0.0);
+    vec3 transparentRefractionRadiance = vec3(0.0);
+    bool hasTransparentReflection = false;
+    bool hasTransparentRefraction = false;
+    bool hasTransparentReflectionSecondHit = false;
+    float transparentReflectionSecondHitDistance = 0.0;
+    bool useTransparentSplit = false;
+    vec3 composeFogAdditive = vec3(0.0);
+    float composeFogTransmittance = -1.0;
+
+    if (hitSky) {
+        imageStore(outputImage, pixel, vec4(mainRay.radiance, 1.0));
+        imageStore(diffuseAlbedoImage, pixel, vec4(reinhardMax(mainRay.radiance), 0.0));
+        imageStore(specularAlbedoImage, pixel, vec4(0.0));
+        imageStore(normalRoughnessImage, pixel, vec4(0.0));
+        imageStore(linearDepthImage, pixel, vec4(INF_DISTANCE));
+        vec2 motionVec = computeCameraMotionVector(prevRelativeMVP, pixelCenter, vec4(orgDirection, 0.0));
+        imageStore(motionVectorImage, pixel, vec4(motionVec, vec2(0.0)));
+        psrHitSky = true;
+    } else {
+        psrHitSky = false;
+        MaterialInfo firstHitMat = selectedFirstHit.mat;
+        if (isHand == 0 && firstHitMat.emission > 1e-5) {
+            imageStore(segmentationMaskImage, pixel, uvec4(SEGMENTATION_CATEGORY_EMISSIVE, 0u, 0u, 0u));
+        }
+        imageStore(diffuseAlbedoImage, pixel,
+                   vec4(firstHitMat.albedoValue.rgb * firstHitMat.albedoValue.a, firstHitMat.metallic));
+        imageStore(specularAlbedoImage, pixel, vec4(firstHitMat.f0, 0.0));
+        imageStore(normalRoughnessImage, pixel, vec4(mainRay.normal, firstHitMat.roughness));
+        imageStore(linearDepthImage, pixel, vec4(viewDepth));
+
+        {
+            vec3 originRelativeToPrevCam = origin + orgDirection * selectedFirstHit.tracedDistance + cameraDelta;
+            if (mainRay.hasPrevScenePos > 0u) { originRelativeToPrevCam = mainRay.prevScenePos; }
+            vec2 motionVec =
+                computeCameraMotionVector(prevRelativeMVP, pixelCenter, vec4(originRelativeToPrevCam, 1.0));
+            imageStore(motionVectorImage, pixel, vec4(motionVec, 0.0, 0.0));
+        }
+
+        if (startBounce == 1) {
+            mainRay.radiance +=
+                VPT_BASIC_RADIANCE * firstHitMat.albedoValue.rgb * firstHitMat.albedoValue.a * mainRay.throughput;
+        }
+
+        psrHitPosition = firstHitWorldPos;
+        isFirstHitNoisy = rayIsNoisy(mainRay);
+        if (isFirstHitNoisy) {
+            firstHitEmission = firstHitMat.albedoValue.rgb * firstHitMat.emission;
+            if (rayLobeType(mainRay) == 0u) {
+                isFirstHitDiffuse = true;
+                firstHitDirectRadiance = mainRay.directLightRadiance;
+            } else if (rayLobeType(mainRay) == 2u) {
+                isFirstHitTransparent = true;
+                float incomingSign = dot(firstHitIncomingDirection, firstHitNormal);
+                float outgoingSign = dot(firstHitOutgoingDirection, firstHitNormal);
+                isFirstHitRefraction = incomingSign * outgoingSign > 0.0;
+            }
+        }
+
+        if (isFirstHitNoisy && isFirstHitTransparent) {
+            useTransparentSplit = VPT_TRANSPARENT_SPLIT_MODE == VPT_TRANSPARENT_SPLIT_MODE_DETERMINISTIC;
+            if (useTransparentSplit) {
+                MainRay transparentReflectionRay;
+                if (initTransparent(mainRay, firstHitMat, firstHitIncomingDirection, firstHitNormal, firstHitWorldPos,
+                                    0x9E3779B9u, true, transparentReflectionRay)) {
+                    traceSecondary(transparentReflectionRay, startBounce, isHand,
+#if SHARC_QUERY && USE_SHARC
+                                   sharcParameters,
+#endif
+                                   hasTransparentReflectionSecondHit,
+                                   transparentReflectionSecondHitDistance);
+                    transparentReflectionRadiance = transparentReflectionRay.radiance;
+                    hasTransparentReflection = true;
+                }
+                MainRay transparentRefractionRay;
+                if (initTransparent(mainRay, firstHitMat, firstHitIncomingDirection, firstHitNormal, firstHitWorldPos,
+                                    0x3C6EF372u, false, transparentRefractionRay)) {
+                    bool dummyHit;
+                    float dummyDist;
+                    traceSecondary(transparentRefractionRay, startBounce, isHand,
+#if SHARC_QUERY && USE_SHARC
+                                   sharcParameters,
+#endif
+                                   dummyHit, dummyDist);
+                    transparentRefractionRadiance = transparentRefractionRay.radiance;
+                    hasTransparentRefraction = true;
+                }
+                mainRay.radiance = transparentReflectionRadiance + transparentRefractionRadiance;
+                mainRay.directLightRadiance = vec3(0.0);
+            } else {
+                traceSecondary(mainRay, startBounce, isHand,
+#if SHARC_QUERY && USE_SHARC
+                                   sharcParameters,
+#endif
+                                   hasSecondHit, distFirstToSecond);
+            }
+        } else {
+            traceSecondary(mainRay, startBounce, isHand,
+#if SHARC_QUERY && USE_SHARC
+                                   sharcParameters,
+#endif
+                                   hasSecondHit, distFirstToSecond);
+            if (isFirstHitDiffuse) { firstHitIndirectRadiance = mainRay.radiance - firstHitDirectRadiance; }
+        }
+    }
+
+    if (any(isnan(mainRay.radiance)) || any(isinf(mainRay.radiance))) { mainRay.radiance = vec3(0.0); }
+
+    float densityAir = 0.0;
+    float densityFog = 2.0 / max(worldUBO.fogEnd - worldUBO.fogStart, 1.0);
+    bool useVolumetricFog = uint(VPT_VOLUMETRIC_LIGHT_MODE) == VPT_VOLUMETRIC_LIGHT_MODE_VOLUMETRIC;
+    float transparentFogTransmittance = 1.0;
+    vec3 transparentFogAdditive = vec3(0.0);
+    if (!raySkipFog(mainRay)) {
+        if (skyUBO.cameraSubmersionType == 1) {
+            vec3 waterColor = vec3(0.0, 0.48, 0.65);
+            vec3 preFogRadiance = mainRay.radiance * waterColor;
+            if (surfaceDepth == INF_DISTANCE) { surfaceDepth = 0.0; }
+            if (useTransparentSplit) {
+                applyFog(preFogRadiance, surfaceDepth, worldUBO.fogStart, densityAir, densityFog, waterColor * 0.01,
+                         mainRay.radiance, transparentFogTransmittance, transparentFogAdditive);
+                transparentReflectionRadiance *= waterColor * transparentFogTransmittance;
+                transparentRefractionRadiance *= waterColor * transparentFogTransmittance;
+            } else {
+                applyFog(preFogRadiance, surfaceDepth, worldUBO.fogStart, densityAir, densityFog, waterColor * 0.01,
+                         mainRay.radiance, composeFogTransmittance, composeFogAdditive);
+            }
+        } else if (worldUBO.skyType == 1) {
+            if (!useVolumetricFog && !psrHitSky) {
+                vec3 eyeToPSR = psrHitPosition - eyePos;
+                eyeToPSR.y = 0.0;
+                float len = length(eyeToPSR);
+                vec3 sunDir = celestialSunDirection();
+                vec3 rainyRadiance = mix(vec3(0.0), vec3(0.1), smoothstep(-0.3, 0.3, sunDir.y));
+                vec3 fogRadiance = mix(texture(skyFull, orgDirection).rgb, rainyRadiance, skyUBO.rainGradient);
+                if (useTransparentSplit) {
+                    applyFog(mainRay.radiance, len, worldUBO.fogStart, densityAir, densityFog, fogRadiance,
+                             mainRay.radiance, transparentFogTransmittance, transparentFogAdditive);
+                    transparentReflectionRadiance *= transparentFogTransmittance;
+                    transparentRefractionRadiance *= transparentFogTransmittance;
+                } else {
+                    applyFog(mainRay.radiance, len, worldUBO.fogStart, densityAir, densityFog, fogRadiance,
+                             mainRay.radiance, composeFogTransmittance, composeFogAdditive);
+                }
+            }
+        } else {
+            if (useTransparentSplit) {
+                applyFog(mainRay.radiance, surfaceDepth, worldUBO.fogStart, densityAir, densityFog,
+                         worldUBO.fogColor.rgb, mainRay.radiance, transparentFogTransmittance, transparentFogAdditive);
+                transparentReflectionRadiance *= transparentFogTransmittance;
+                transparentRefractionRadiance *= transparentFogTransmittance;
+            } else {
+                applyFog(mainRay.radiance, surfaceDepth, worldUBO.fogStart, densityAir, densityFog,
+                         worldUBO.fogColor.rgb, mainRay.radiance, composeFogTransmittance, composeFogAdditive);
+            }
+        }
+    }
+
+    if (useTransparentSplit) {
+        firstHitEmission += transparentFogAdditive;
+        mainRay.radiance = transparentReflectionRadiance + transparentRefractionRadiance + firstHitEmission;
+        composeFogAdditive = vec3(0.0);
+        composeFogTransmittance = -1.0;
+    }
+
+    if (!psrHitSky && isFirstHitNoisy) {
+        if (useTransparentSplit) {
+            imageStore(directDiffuseRadianceImage, pixel, vec4(max(transparentRefractionRadiance, vec3(0.0)), 1.0));
+            imageStore(directSpecularRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectDiffuseRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectSpecularRadianceImage, pixel, vec4(max(transparentReflectionRadiance, vec3(0.0)), 1.0));
+            imageStore(firstHitClearImage, pixel, vec4(vec3(0.0), 0.0));
+            imageStore(firstHitRefractionImage, pixel,
+                       vec4(transparentRefractionRadiance, hasTransparentRefraction ? 1.0 : -1.0));
+        } else if (isFirstHitDiffuse) {
+            imageStore(directDiffuseRadianceImage, pixel, vec4(max(firstHitDirectRadiance, vec3(0.0)), 1.0));
+            imageStore(directSpecularRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectDiffuseRadianceImage, pixel, vec4(max(firstHitIndirectRadiance, vec3(0.0)), 1.0));
+            imageStore(indirectSpecularRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(firstHitClearImage, pixel, vec4(vec3(0.0), 0.0));
+            imageStore(firstHitRefractionImage, pixel, vec4(vec3(0.0), 0.0));
+        } else if (isFirstHitRefraction) {
+            imageStore(directDiffuseRadianceImage, pixel, vec4(max(mainRay.radiance, vec3(0.0)), 1.0));
+            imageStore(directSpecularRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectDiffuseRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectSpecularRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(firstHitClearImage, pixel, vec4(vec3(0.0), 0.0));
+            imageStore(firstHitRefractionImage, pixel, vec4(mainRay.radiance, 1.0));
+        } else {
+            imageStore(directDiffuseRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(directSpecularRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectDiffuseRadianceImage, pixel, vec4(vec3(0.0), 1.0));
+            imageStore(indirectSpecularRadianceImage, pixel, vec4(max(mainRay.radiance, vec3(0.0)), 1.0));
+            imageStore(firstHitClearImage, pixel, vec4(vec3(0.0), 0.0));
+            imageStore(firstHitRefractionImage, pixel, vec4(vec3(0.0), isFirstHitTransparent ? -1.0 : 0.0));
+        }
+    } else {
+        imageStore(directDiffuseRadianceImage, pixel, vec4(vec3(0.0), 0.0));
+        imageStore(directSpecularRadianceImage, pixel, vec4(vec3(0.0), 0.0));
+        imageStore(indirectDiffuseRadianceImage, pixel, vec4(vec3(0.0), 0.0));
+        imageStore(indirectSpecularRadianceImage, pixel, vec4(vec3(0.0), 0.0));
+        imageStore(firstHitClearImage, pixel, vec4(mainRay.radiance, 1.0));
+        imageStore(firstHitRefractionImage, pixel, vec4(vec3(0.0), 0.0));
+    }
+
+    imageStore(firstHitBaseEmissionImage, pixel, vec4(firstHitEmission, 1.0));
+#if VPT_VOLUMETRIC_LIGHT_MODE != 0
+    bool applyVolumetricCompose =
+        useVolumetricFog && !raySkipFog(mainRay) && skyUBO.cameraSubmersionType != 1 && worldUBO.skyType == 1;
+    if (applyVolumetricCompose) {
+        float volumetricDistance = psrHitSky ? volumetricMediumMaxDistance() : length(psrHitPosition - eyePos);
+        vec3 volumetricTransmittance;
+        vec3 volumetricLight;
+        integrateVolumetricFog(eyePos, orgDirection, volumetricDistance, rayInsideBoat(mainRay),
+                               volumetricTransmittance, volumetricLight);
+        mainRay.radiance = mainRay.radiance * volumetricTransmittance + volumetricLight;
+        if (!useTransparentSplit) {
+            composeFogTransmittance = clamp(volumetricLightLuminance(volumetricTransmittance), 0.0, 1.0);
+            composeFogAdditive = volumetricLight;
+        }
+    }
+#endif
+    bool isFirstHitSpecular = useTransparentSplit ? hasTransparentReflection :
+                                                    (isFirstHitNoisy && !isFirstHitDiffuse && !isFirstHitRefraction);
+    float indirectSpecularHitDistance = 0.0;
+    if (useTransparentSplit) {
+        indirectSpecularHitDistance = hasTransparentReflection ?
+                                          (hasTransparentReflectionSecondHit ? transparentReflectionSecondHitDistance : INF_DISTANCE) :
+                                          0.0;
+    } else {
+        indirectSpecularHitDistance = isFirstHitSpecular ? (hasSecondHit ? distFirstToSecond : INF_DISTANCE) : 0.0;
+    }
+    float diffuseHitDistance =
+        (!psrHitSky && isFirstHitNoisy && isFirstHitDiffuse) ? (hasSecondHit ? distFirstToSecond : INF_DISTANCE) : 0.0;
+
+    imageStore(fogImage, pixel, vec4(composeFogAdditive, composeFogTransmittance));
+    imageStore(postStarCloudTransmittanceImage, pixel, vec4(postStarCloudTransmittance));
+    imageStore(indirectSpecularHitDistanceImage, pixel, vec4(indirectSpecularHitDistance, vec3(1.0)));
+    imageStore(indirectDiffuseHitDistanceImage, pixel, vec4(diffuseHitDistance));
+    imageStore(outputImage, pixel, vec4(mainRay.radiance, 1.0));
+}

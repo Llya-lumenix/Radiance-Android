@@ -1,0 +1,23 @@
+# Build artifacts
+build/
+build_android/
+out/
+.gradle/
+*.o
+*.a
+*.so
+*.dll
+*.dylib
+*.spv
+*.apk
+*.idsig
+*.part*
+*.jks
+*.keystore
+
+# Logs & local caches
+*.log
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
