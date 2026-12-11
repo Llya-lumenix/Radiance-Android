@@ -18,6 +18,16 @@
 - **单 JAR 开箱即用**：将 ARM64 版的 **NRD 降噪**（上游 MCVR 定制分支 `Ljiong201108/NRD@reblur-sh`）、**AMD FidelityFX FSR 3 超分**（上游 MCVR 定制分支 `Interstellarss/FidelityFX-SDK@fsr3-linux-lj`）与 **Google shaderc**（`v2025.3`）全部静态编译进 `libcore.so` 并打入单个 Fabric Mod `.jar`，无需额外安装插件 APK。
 - **移动端驱动适配**：移除桌面端 `Float64` / DLSS 等手机不支持的扩展与指令，保留 SHARC 全局光照缓存、ReSTIR 直接光、体积雾与 PBR 材质管线。
 
+### 实机截图 / Screenshots
+
+> *Captured on Samsung Galaxy S24 Ultra (Snapdragon 8 Gen 3 / Adreno 750, ZalithLauncher v2, Vulkan `VK_KHR_ray_query`)*
+
+| 染色玻璃透射与镜面反射 / Stained Glass & Reflections | 自发光矿石与光泽反射 / Emissive Ores & Specular Reflections |
+| :---: | :---: |
+| ![Stained glass corridor path tracing](./docs/screenshots/01_stained_glass_corridor.jpg) | ![Emissive ores glossy reflections](./docs/screenshots/02_emissive_ores_reflections.jpg) |
+| **岩浆洞穴全局光照 / Lava Cave GI & Emissive Ores** | **体积雾与间接光照 / Volumetric Fog & Indirect Lighting** |
+| ![Lava cave global illumination](./docs/screenshots/03_lava_cave_gi.jpg) | ![Volumetric fog corridor](./docs/screenshots/04_volumetric_fog_corridor.jpg) |
+
 ---
 
 ## 硬件与环境要求 / Requirements
