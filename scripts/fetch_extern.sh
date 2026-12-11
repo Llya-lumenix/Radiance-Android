@@ -1,16 +1,18 @@
 #!/usr/bin/env bash
 # Fetch all third-party dependencies for mcvr/extern/ at the exact upstream MCVR
-# branches and commits used by Radiance 0.1.6-alpha (Android ARM64 port).
+# (commit 6719d74) submodule commits used by Radiance 0.1.6-alpha (Android ARM64 port).
 #
 # Usage:
 #   ./scripts/fetch_extern.sh
 #
 # Notes:
 # - Upstream MCVR uses author-maintained forks/branches for NRD (`reblur-sh`)
-#   and FidelityFX-SDK (`fsr3-linux-lj`). Using stock upstream branches may not
-#   match MCVR's CMake/API expectations.
-# - Desktop-only proprietary SDKs (DLSS, XeSS) are optional on Android; this
-#   script skips them by default unless FETCH_DESKTOP_SDKS=1 is set.
+#   and FidelityFX-SDK (`fsr3-linux-lj`). All dependencies below are pinned to
+#   the exact 40-character commits recorded in upstream MCVR `6719d74`.
+# - `DLSS` is fetched by default because MCVR's C++ sources and Android NGX stub
+#   include `nvsdk_ngx_vk.h` at compile time (no proprietary DLSS binary is linked
+#   or packaged on Android).
+# - `xess` is desktop-only and optional on Android (set FETCH_XESS=1 to include it).
 
 set -euo pipefail
 
@@ -39,24 +41,26 @@ clone_or_update() {
 }
 
 # Core headers & utilities (pinned to upstream MCVR 6719d74 submodule commits)
-clone_or_update "vulkan_headers" "https://github.com/KhronosGroup/Vulkan-Headers.git"            "29f979ee5aa58b7b005f805ea8df7a855c39ff37"
-clone_or_update "volk"           "https://github.com/zeux/volk.git"                              "59d26900f53c7621a8ba8ab0e3f18d3bd883fa9a"
+clone_or_update "vulkan_headers" "https://github.com/KhronosGroup/Vulkan-Headers.git"                  "29f979ee5aa58b7b005f805ea8df7a855c39ff37"
+clone_or_update "volk"           "https://github.com/zeux/volk.git"                                    "59d26900f53c7621a8ba8ab0e3f18d3bd883fa9a"
 clone_or_update "vma"            "https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator.git" "1d8f600fd424278486eade7ed3e877c99f0846b1"
-clone_or_update "glm"            "https://github.com/g-truc/glm.git"                             "2d4c4b4dd31fde06cfffad7915c2b3006402322f"
-clone_or_update "glfw"           "https://github.com/glfw/glfw.git"                              "7b6aead9fb88b3623e3b3725ebb42670cbe4c579"
-clone_or_update "stb"            "https://github.com/nothings/stb.git"                           "f58f558c120e9b32c217290b80bad1a0729fbb2c"
-clone_or_update "minizip-ng"     "https://github.com/zlib-ng/minizip-ng.git"                     "1b2308b2320d599738d9a612f7426ef880dfe22d"
-clone_or_update "json"           "https://github.com/nlohmann/json.git"                          "80af29a39a5646bb7bf9ed3867db3f5e957a5d22"
-clone_or_update "tinyexpr"       "https://github.com/Ljiong201108/tinyexpr.git"                  "e9799be7497f5563899104d455f74325c25e2418"
-clone_or_update "sharc"          "https://github.com/NVIDIA-RTX/SHARC.git"                       "0b9f58bbc8c41736042d4da964830a247e424a00"
+clone_or_update "glm"            "https://github.com/g-truc/glm.git"                                   "2d4c4b4dd31fde06cfffad7915c2b3006402322f"
+clone_or_update "glfw"           "https://github.com/glfw/glfw.git"                                    "7b6aead9fb88b3623e3b3725ebb42670cbe4c579"
+clone_or_update "stb"            "https://github.com/nothings/stb.git"                                 "f58f558c120e9b32c217290b80bad1a0729fbb2c"
+clone_or_update "minizip-ng"     "https://github.com/zlib-ng/minizip-ng.git"                           "1b2308b2320d599738d9a612f7426ef880dfe22d"
+clone_or_update "json"           "https://github.com/nlohmann/json.git"                                "80af29a39a5646bb7bf9ed3867db3f5e957a5d22"
+clone_or_update "tinyexpr"       "https://github.com/Ljiong201108/tinyexpr.git"                        "e9799be7497f5563899104d455f74325c25e2418"
+clone_or_update "sharc"          "https://github.com/NVIDIA-RTX/SHARC.git"                             "0b9f58bbc8c41736042d4da964830a247e424a00"
 
-# MCVR-customized denoiser & upscaler forks (required exact branches)
-clone_or_update "nrd"            "https://github.com/Ljiong201108/NRD.git"                       "6829bdbca88c49244cb0cfa8950d28c0459eee22"
-clone_or_update "FidelityFX-SDK" "https://github.com/Interstellarss/FidelityFX-SDK.git"          "fsr3-linux-lj"
+# Header-only compile dependency for NGX stub (`nvsdk_ngx_vk.h`; no DLSS binaries linked on Android)
+clone_or_update "DLSS"           "https://github.com/Ljiong201108/DLSS.git"                            "a37a8e482734f677b29f7234d06255abfd3436f2"
 
-if [[ "${FETCH_DESKTOP_SDKS:-0}" == "1" ]]; then
-    clone_or_update "DLSS"       "https://github.com/Ljiong201108/DLSS.git"                      "a37a8e482734f677b29f7234d06255abfd3436f2"
-    clone_or_update "xess"       "https://github.com/intel/xess.git"                             "main"
+# MCVR-customized denoiser & upscaler forks (pinned to exact MCVR 6719d74 commits)
+clone_or_update "nrd"            "https://github.com/Ljiong201108/NRD.git"                             "6829bdbca88c49244cb0cfa8950d28c0459eee22"
+clone_or_update "FidelityFX-SDK" "https://github.com/Interstellarss/FidelityFX-SDK.git"                "8b9c2ace7eb2eb81100ed68700986fe487fdc35a"
+
+if [[ "${FETCH_XESS:-0}" == "1" ]]; then
+    clone_or_update "xess"       "https://github.com/intel/xess.git"                                   "main"
 fi
 
 echo ""

@@ -1,23 +1,105 @@
 # Modifications Notice (GPL-3.0 Section 5(a))
 
-In accordance with **Section 5(a) of the GNU General Public License v3.0**, this file states that the upstream works listed below have been modified for Android ARM64 support.
+In accordance with **Section 5(a) of the GNU General Public License v3.0**, this file provides a prominent notice stating that the upstream works listed below have been modified for Android ARM64 support, along with the complete list of modified and newly added files.
 
 - **Upstream Base**:
-  - `Minecraft-Radiance/MCVR`: commit `6719d74` (`Release MCVR 0.1.6`)
+  - `Minecraft-Radiance/MCVR`: commit `6719d74e48e9073b5462a60b8779430150e36070` (`Release MCVR 0.1.6`)
   - `Minecraft-Radiance/Radiance`: `0.1.6-alpha` (Minecraft 1.21.4 Fabric)
 - **Port Author / Modifier**: Llya (Bilibili: `海淀通史展` | Douyin: `小孙大王`)
-- **Date of Modification**: `2026-12-10`
+- **Date of Modification**: `2026-12-10` (scripts and documentation updated `2026-12-11`)
 
-## Summary of Modifications
+---
 
-### 1. C++ Vulkan Renderer (`mcvr/`)
+## Summary of Changes
 
-- **Android NDK ARM64 Build System**: Added parameterized `android_ndk.cmake`, Android platform stubs (`android_stubs/`), and updated `CMakeLists.txt` / `src/core/CMakeLists.txt` to statically link ARM64 builds of NVIDIA NRD, AMD FidelityFX FSR 3, and Google `shaderc`.
-- **Vulkan Surface, Device & Swapchain Adaptation**: Updated `src/core/vulkan/{physical_device,device,window,window_surface,swapchain,command,descriptor,pipeline,dynamic_pipeline,shader}.{hpp,cpp}` and `src/core/glfw_bind.cpp` for Android `ANativeWindow` surface creation, optional desktop extension skipping (`VK_KHR_ray_tracing_pipeline`, `VK_EXT_extended_dynamic_state3`, DLSS), and Vulkan 1.2/1.3 SPIR-V target compatibility.
-- **Hardware `VK_KHR_ray_query` Compute Path**: Added `VK_KHR_ray_query` compute pipeline overrides (`src/shader/world/ray_tracing/internal/advanced_rq_override/`, `src/shader/world/ray_tracing/internal/vanilla-pt/world/vanilla_pt_rayquery.comp`, `sharc_resolve_ssbo.comp`) and corresponding dispatch/SHARC adaptation in `src/core/render/modules/world/main_render/main_render_module.{hpp,cpp}` and `submodules/world_prepare.{hpp,cpp}`.
-- **Mobile Shader & NRD Compatibility**: Removed desktop `Float64` requirements on Android (`src/common/mapping.hpp` via `ANDROID_NO_FP64`), added Android format fallback and compute-stage barriers in `src/core/render/modules/world/nrd/{nrd_module,nrd_wrapper}.cpp`, and preserved stained-glass surface albedo demodulation/remodulation across sky-backed smooth transmission pixels in `src/shader/world/nrd/{prepare,compose}.comp`.
+1. **Android NDK ARM64 Build & Static Linking**: Added parameterized `mcvr/android_ndk.cmake`, Android platform stubs (`mcvr/android_stubs/`), and updated CMake configuration to cross-compile `libcore.so` for Android `arm64-v8a` statically linked with ARM64 builds of NRD (`reblur-sh`), AMD FidelityFX FSR 3 (`fsr3-linux-lj`), and Google `shaderc` (`v2025.3`).
+2. **Vulkan Mobile Adaptation & RayQuery Path Tracing**: Replaced desktop `VK_KHR_ray_tracing_pipeline` with compute-shader `VK_KHR_ray_query` paths (both `advanced` shim path and `vanilla-pt` compute path), mapped ray-tracing barrier/descriptor/push-constant stages to compute, removed `Float64` / DLSS / desktop-only Vulkan requirements, adapted `ANativeWindow` surface creation, and fixed stained-glass horizon blur in NRD `prepare.comp` / `compose.comp`.
+3. **Fabric Mod Packaging & Native Loader**: Updated `RadianceClient.java` with a 3-tier native library loader (`System.loadLibrary("core")` -> extract `libcore.so` from JAR root to temp dir -> game dir fallback), updated `fabric.mod.json` metadata/contacts to this fork, and added reproducible dependency fetch and shader regeneration scripts in `scripts/`.
 
-### 2. Fabric Java Mod (`radiance-mod/`)
+---
 
-- **Android Native Library Loader**: Updated `src/main/java/com/radiance/client/RadianceClient.java` to support standalone single-JAR extraction and loading of `libcore.so` on Android/Linux with automatic fallback.
-- **Mod Metadata**: Updated `src/main/resources/fabric.mod.json` to clearly identify this release as an unofficial Android port (`Radiance (Android Port)`, version `0.1.6-alpha+android.1`), preserving upstream authors (`LJIONG`, `Interstellarss`), adding contributor `Llya`, and routing issue/source links to this fork so mobile bug reports do not burden the upstream PC issue tracker.
+## Complete File-by-File Inventory
+
+### 1. Modified Files in `mcvr/` (36 files vs. upstream `6719d74`)
+
+- **Build & Common Headers**
+  - `mcvr/CMakeLists.txt`
+  - `mcvr/src/CMakeLists.txt`
+  - `mcvr/src/core/CMakeLists.txt`
+  - `mcvr/src/core/all_extern.hpp`
+  - `mcvr/src/common/mapping.hpp`
+- **GLFW / JNI Middleware**
+  - `mcvr/src/core/glfw_bind.cpp`
+  - `mcvr/src/core/middleware/com_radiance_client_proxy_vulkan_PipelineStateProxy_ViewportState.cpp`
+  - `mcvr/src/core/middleware/com_radiance_client_proxy_vulkan_RendererProxy.cpp`
+- **Vulkan Core Layer**
+  - `mcvr/src/core/vulkan/command.cpp`
+  - `mcvr/src/core/vulkan/descriptor.cpp`
+  - `mcvr/src/core/vulkan/device.cpp`
+  - `mcvr/src/core/vulkan/device.hpp`
+  - `mcvr/src/core/vulkan/dynamic_pipeline.cpp`
+  - `mcvr/src/core/vulkan/physical_device.cpp`
+  - `mcvr/src/core/vulkan/physical_device.hpp`
+  - `mcvr/src/core/vulkan/pipeline.cpp`
+  - `mcvr/src/core/vulkan/shader.cpp`
+  - `mcvr/src/core/vulkan/shader.hpp`
+  - `mcvr/src/core/vulkan/swapchain.cpp`
+  - `mcvr/src/core/vulkan/window.cpp`
+  - `mcvr/src/core/vulkan/window_surface.cpp`
+- **Renderer, UI, Upscaler, Denoiser & Shader Pack Modules**
+  - `mcvr/src/core/render/entities.cpp`
+  - `mcvr/src/core/render/fsr_frame_generation.cpp`
+  - `mcvr/src/core/render/render_framework.cpp`
+  - `mcvr/src/core/render/modules/ui_module.cpp`
+  - `mcvr/src/core/render/modules/world/fsr_upscaler/fsr_upscaler_module.cpp`
+  - `mcvr/src/core/render/modules/world/main_render/main_render_module.cpp`
+  - `mcvr/src/core/render/modules/world/main_render/main_render_module.hpp`
+  - `mcvr/src/core/render/modules/world/main_render/submodules/world_prepare.cpp`
+  - `mcvr/src/core/render/modules/world/main_render/submodules/world_prepare.hpp`
+  - `mcvr/src/core/render/modules/world/nrd/nrd_module.cpp`
+  - `mcvr/src/core/render/modules/world/nrd/nrd_wrapper.cpp`
+  - `mcvr/src/core/render/modules/world/shader_pack/shader_pack.cpp`
+  - `mcvr/src/core/render/modules/world/shader_pack/shader_pack.hpp`
+- **Upstream NRD Shaders**
+  - `mcvr/src/shader/world/nrd/compose.comp`
+  - `mcvr/src/shader/world/nrd/prepare.comp`
+
+### 2. Newly Added Files in `mcvr/` (15 files)
+
+- `mcvr/android_ndk.cmake`
+- `mcvr/android_stubs/include/spirv-headers/GLSL.std.450.h`
+- `mcvr/android_stubs/include/spirv-headers/spirv.hpp`
+- `mcvr/android_stubs/src/ngx_android_stub.cpp`
+- `mcvr/src/core/vulkan/android_spv_overrides.hpp`
+- `mcvr/src/core/render/modules/world/main_render/advanced_rq_overrides.hpp`
+- `mcvr/src/core/render/modules/world/main_render/vanilla_pt_rayquery_spv.hpp`
+- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/adv_rayquery_shim.glsl`
+- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/lighting/cache/sharc.glsl`
+- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/lighting/restir/neighborhoods.comp`
+- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/output/pixel.glsl`
+- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/scene/materials/any_hit.glsl`
+- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/util/vista.glsl`
+- `mcvr/src/shader/world/ray_tracing/internal/vanilla-pt/sharc_resolve_ssbo.comp`
+- `mcvr/src/shader/world/ray_tracing/internal/vanilla-pt/world/vanilla_pt_rayquery.comp`
+
+### 3. Modified Files in `radiance-mod/` (3 files vs. upstream `0.1.6-alpha`)
+
+- `radiance-mod/gradle.properties`
+- `radiance-mod/src/main/java/com/radiance/client/RadianceClient.java`
+- `radiance-mod/src/main/resources/fabric.mod.json`
+
+### 4. Repository Root & Helper Scripts Added
+
+- `.gitignore`
+- `LICENSE`
+- `MODIFICATIONS.md`
+- `README.md`
+- `THIRD-PARTY-LICENSES.md`
+- `scripts/fetch_extern.sh`
+- `scripts/regen_android_shaders.py`
+
+---
+
+## License
+
+All new and modified files above are licensed under the **GNU General Public License v3.0 (GPL-3.0)** in accordance with upstream Radiance and MCVR. See [LICENSE](./LICENSE) and [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md).
