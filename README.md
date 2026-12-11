@@ -107,6 +107,7 @@ cmake -B build_android -G Ninja \
   -DANDROID_API_LEVEL=29 \
   -DCMAKE_BUILD_TYPE=Release \
   -DJAVA_PROJECT_ROOT_DIR="$(pwd)/../radiance-mod" \
+  -DMCVR_UI_BACKEND=VULKAN \
   -DMCVR_ENABLE_NRD=OFF \
   -DMCVR_ENABLE_FFX_UPSCALER=OFF \
   -DMCVR_ENABLE_XESS=OFF \

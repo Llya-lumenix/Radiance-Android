@@ -96,12 +96,37 @@ def format_u8_array(raw_bytes, per_line=16, suffix="u"):
     return "\n".join(lines)
 
 
+DEFAULT_NRD_CONFIG_HLSLI = """// Auto-generated fallback matching MCVR CMakeLists.txt NRD settings.
+#define NRD_NORMAL_ENCODING 2
+#define NRD_ROUGHNESS_ENCODING 1
+#define NRD_SUPPORTS_VIEWPORT_OFFSET 0
+#define NRD_SUPPORTS_CHECKERBOARD 1
+#define NRD_SUPPORTS_HISTORY_CONFIDENCE 1
+#define NRD_SUPPORTS_DISOCCLUSION_THRESHOLD_MIX 1
+#define NRD_SUPPORTS_BASECOLOR_METALNESS 1
+#define NRD_SUPPORTS_ANTIFIREFLY 1
+#define REBLUR_PERFORMANCE_MODE 1
+"""
+
+
+def ensure_nrd_config_include(mcvr_dir, tmp_dir):
+    """Provide NRDConfig.hlsli via a temp include dir when NRD CMake hasn't been run yet."""
+    existing = os.path.join(mcvr_dir, "extern", "nrd", "Shaders", "Include", "NRDConfig.hlsli")
+    if os.path.isfile(existing):
+        return []
+    nrd_cfg_dir = os.path.join(tmp_dir, "nrd_config")
+    os.makedirs(nrd_cfg_dir, exist_ok=True)
+    with open(os.path.join(nrd_cfg_dir, "NRDConfig.hlsli"), "w", encoding="utf-8", newline="\n") as f:
+        f.write(DEFAULT_NRD_CONFIG_HLSLI)
+    return [nrd_cfg_dir]
+
+
 def generate_android_spv_overrides(mcvr_dir, tmp_dir, glslang, spirv_val):
     shader_root = os.path.join(mcvr_dir, "src", "shader")
     includes = [
         os.path.join(mcvr_dir, "src"),
         os.path.join(shader_root, "util"),
-    ]
+    ] + ensure_nrd_config_include(mcvr_dir, tmp_dir)
     out = [
         "#pragma once",
         "#include <cstddef>",
