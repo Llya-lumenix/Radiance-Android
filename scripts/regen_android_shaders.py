@@ -8,8 +8,8 @@ Regenerate the three embedded Android shader headers in mcvr/ from GLSL source:
 Why these headers exist:
   Android mobile GPUs (e.g. Adreno 750) lack `shaderFloat64` and desktop
   `VK_KHR_ray_tracing_pipeline`. All Android SPIR-V binaries are compiled from
-  the GLSL sources in `mcvr/src/shader/` with `-DANDROID_NO_FP64 --target-env vulkan1.2`
-  so no `OpCapability Float64` is emitted and `WorldUBO` matches C++ `glm::vec4` layout.
+  the GLSL sources in `mcvr/src/shader/` with `-DANDROID_NO_FP64` so no
+  `OpCapability Float64` is emitted and `WorldUBO` matches C++ `glm::vec4` layout.
 
 Usage:
   python3 scripts/regen_android_shaders.py [--mcvr-dir mcvr] [--check-only]
@@ -22,32 +22,34 @@ Requirements:
 
 import argparse
 import os
+import re
 import shutil
 import struct
 import subprocess
 import sys
 import tempfile
 
+# (suffix, rel_glsl_path, vulkan_target_env, extra_defines)
 ANDROID_SPV_OVERRIDES = [
-    ("world/nrd/compose_comp.spv", "world/nrd/compose.comp", []),
-    ("world/nrd/compose_half_rate_comp.spv", "world/nrd/compose.comp", ["-DMCVR_NRD_HALF_RATE_RESOLVE=1"]),
-    ("world/nrd/prepare_comp.spv", "world/nrd/prepare.comp", []),
-    ("world/post_render/world_post_frag.spv", "world/post_render/world_post.frag", []),
-    ("world/post_render/world_post_star_frag.spv", "world/post_render/world_post_star.frag", []),
-    ("world/post_render/world_post_star_vert.spv", "world/post_render/world_post_star.vert", []),
-    ("world/post_render/world_post_text_frag.spv", "world/post_render/world_post_text.frag", []),
-    ("world/post_render/world_post_text_vert.spv", "world/post_render/world_post_text.vert", []),
-    ("world/post_render/world_post_vert.spv", "world/post_render/world_post.vert", []),
-    ("world/ray_tracing/chunk_render_state_comp.spv", "world/ray_tracing/chunk_render_state.comp", []),
-    ("world/ray_tracing/world_prepare/primary_surface_indirect_comp.spv", "world/ray_tracing/world_prepare/primary_surface_indirect.comp", []),
-    ("world/ray_tracing/world_prepare/primary_surface_visibility_comp.spv", "world/ray_tracing/world_prepare/primary_surface_visibility.comp", []),
-    ("world/svgf/direct_reproject_comp.spv", "world/svgf/direct_reproject.comp", []),
-    ("world/svgf/gi_combine_comp.spv", "world/svgf/gi_combine.comp", []),
-    ("world/svgf/gi_reproject_comp.spv", "world/svgf/gi_reproject.comp", []),
-    ("world/svgf/gi_temporal_comp.spv", "world/svgf/gi_temporal.comp", []),
-    ("world/svgf/spec_reproject_comp.spv", "world/svgf/spec_reproject.comp", []),
-    ("world/upscaler/fsr_reactive_mask_comp.spv", "world/upscaler/fsr_reactive_mask.comp", []),
-    ("world/nrd/final_resolve_comp.spv", "world/nrd/final_resolve.comp", []),
+    ("world/nrd/compose_comp.spv", "world/nrd/compose.comp", "vulkan1.2", []),
+    ("world/nrd/compose_half_rate_comp.spv", "world/nrd/compose.comp", "vulkan1.2", ["-DMCVR_NRD_HALF_RATE_RESOLVE=1"]),
+    ("world/nrd/prepare_comp.spv", "world/nrd/prepare.comp", "vulkan1.2", []),
+    ("world/post_render/world_post_frag.spv", "world/post_render/world_post.frag", "vulkan1.3", []),
+    ("world/post_render/world_post_star_frag.spv", "world/post_render/world_post_star.frag", "vulkan1.3", []),
+    ("world/post_render/world_post_star_vert.spv", "world/post_render/world_post_star.vert", "vulkan1.3", []),
+    ("world/post_render/world_post_text_frag.spv", "world/post_render/world_post_text.frag", "vulkan1.3", []),
+    ("world/post_render/world_post_text_vert.spv", "world/post_render/world_post_text.vert", "vulkan1.3", []),
+    ("world/post_render/world_post_vert.spv", "world/post_render/world_post.vert", "vulkan1.3", []),
+    ("world/ray_tracing/chunk_render_state_comp.spv", "world/ray_tracing/chunk_render_state.comp", "vulkan1.3", []),
+    ("world/ray_tracing/world_prepare/primary_surface_indirect_comp.spv", "world/ray_tracing/world_prepare/primary_surface_indirect.comp", "vulkan1.3", []),
+    ("world/ray_tracing/world_prepare/primary_surface_visibility_comp.spv", "world/ray_tracing/world_prepare/primary_surface_visibility.comp", "vulkan1.3", []),
+    ("world/svgf/direct_reproject_comp.spv", "world/svgf/direct_reproject.comp", "vulkan1.3", []),
+    ("world/svgf/gi_combine_comp.spv", "world/svgf/gi_combine.comp", "vulkan1.3", []),
+    ("world/svgf/gi_reproject_comp.spv", "world/svgf/gi_reproject.comp", "vulkan1.3", []),
+    ("world/svgf/gi_temporal_comp.spv", "world/svgf/gi_temporal.comp", "vulkan1.3", []),
+    ("world/svgf/spec_reproject_comp.spv", "world/svgf/spec_reproject.comp", "vulkan1.3", []),
+    ("world/upscaler/fsr_reactive_mask_comp.spv", "world/upscaler/fsr_reactive_mask.comp", "vulkan1.3", []),
+    ("world/nrd/final_resolve_comp.spv", "world/nrd/final_resolve.comp", "vulkan1.2", []),
 ]
 
 ADVANCED_RQ_FILES = [
@@ -60,19 +62,19 @@ ADVANCED_RQ_FILES = [
 ]
 
 
-def compile_glsl(src_path, out_spv, includes, defines, glslang, spirv_val):
-    cmd = [glslang, "-V", "--target-env", "vulkan1.2", "-DANDROID_NO_FP64"]
+def compile_glsl(src_path, out_spv, includes, defines, target_env, glslang, spirv_val):
+    cmd = [glslang, "-V", "--target-env", target_env, "-DANDROID_NO_FP64"]
     for inc in includes:
         cmd.append(f"-I{inc}")
     cmd.extend(defines)
     cmd.extend([src_path, "-o", out_spv])
     res = subprocess.run(cmd, capture_output=True, text=True)
     if res.returncode != 0:
-        raise RuntimeError(f"glslangValidator failed for {src_path} ({defines}):\n{res.stdout}\n{res.stderr}")
+        raise RuntimeError(f"glslangValidator failed for {src_path} ({target_env}, {defines}):\n{res.stdout}\n{res.stderr}")
     if spirv_val:
-        vres = subprocess.run([spirv_val, "--target-env", "vulkan1.2", out_spv], capture_output=True, text=True)
+        vres = subprocess.run([spirv_val, "--target-env", target_env, out_spv], capture_output=True, text=True)
         if vres.returncode != 0:
-            raise RuntimeError(f"spirv-val failed for {out_spv}:\n{vres.stdout}\n{vres.stderr}")
+            raise RuntimeError(f"spirv-val failed for {out_spv} ({target_env}):\n{vres.stdout}\n{vres.stderr}")
     data = open(out_spv, "rb").read()
     assert len(data) % 4 == 0, f"Invalid SPIR-V byte length: {len(data)}"
     return struct.unpack(f"<{len(data) // 4}I", data)
@@ -110,10 +112,10 @@ def generate_android_spv_overrides(mcvr_dir, tmp_dir, glslang, spirv_val):
         "",
     ]
     table_entries = []
-    for idx, (suffix, rel_src, defines) in enumerate(ANDROID_SPV_OVERRIDES):
+    for idx, (suffix, rel_src, target_env, defines) in enumerate(ANDROID_SPV_OVERRIDES):
         src_path = os.path.join(shader_root, rel_src)
         spv_path = os.path.join(tmp_dir, f"override_{idx}.spv")
-        words = compile_glsl(src_path, spv_path, includes, defines, glslang, spirv_val)
+        words = compile_glsl(src_path, spv_path, includes, defines, target_env, glslang, spirv_val)
         out.append(f"static const uint32_t kSpv_{idx}[{len(words)}] = {{")
         out.append(format_u32_array(words, per_line=12))
         out.append("};")
@@ -143,10 +145,8 @@ def generate_android_spv_overrides(mcvr_dir, tmp_dir, glslang, spirv_val):
     return "\n".join(out)
 
 
-
 def prepare_patched_sharc(mcvr_dir, tmp_dir):
     """Apply the same GLSL uint64_t shift casts as mcvr/cmake/PrepareSharc.cmake."""
-    import re
     src_inc = os.path.join(mcvr_dir, "extern", "sharc", "include")
     if not os.path.isfile(os.path.join(src_inc, "SharcCommon.h")):
         raise RuntimeError(f"Missing SHARC headers at {src_inc}. Run ./scripts/fetch_extern.sh first.")
@@ -168,7 +168,7 @@ def generate_vanilla_pt_rayquery(mcvr_dir, tmp_dir, glslang, spirv_val):
     shader_root = os.path.join(mcvr_dir, "src", "shader")
     vpt_dir = os.path.join(shader_root, "world", "ray_tracing", "internal", "vanilla-pt")
     vpt_comp = os.path.join(vpt_dir, "world", "vanilla_pt_rayquery.comp")
-    sharc_resolve_comp = os.path.join(vpt_dir, "sharc_resolve.comp")
+    sharc_resolve_ssbo_comp = os.path.join(vpt_dir, "sharc_resolve_ssbo.comp")
     patched_sharc_inc = prepare_patched_sharc(mcvr_dir, tmp_dir)
     includes = [
         tmp_dir,
@@ -180,10 +180,10 @@ def generate_vanilla_pt_rayquery(mcvr_dir, tmp_dir, glslang, spirv_val):
     ]
     variants = [
         ("kVanillaPtRayQuerySpv", vpt_comp, []),
-        ("kVanillaPtRayQuerySharcQuerySpv", vpt_comp, ["-DSHARC_QUERY=1"]),
-        ("kVanillaPtRayQuerySharcUpdate64Spv", vpt_comp, ["-DSHARC_UPDATE=1", "-DSHARC_ENABLE_64_BIT_ATOMICS=1"]),
-        ("kVanillaPtRayQuerySharcUpdate32Spv", vpt_comp, ["-DSHARC_UPDATE=1", "-DSHARC_ENABLE_64_BIT_ATOMICS=0"]),
-        ("kVanillaPtSharcResolveSpv", sharc_resolve_comp, ["-DUSE_SHARC=1"]),
+        ("kVanillaPtRayQuerySharcQuerySpv", vpt_comp, ["-DUSE_SHARC=1", "-DSHARC_QUERY=1"]),
+        ("kVanillaPtRayQuerySharcUpdate64Spv", vpt_comp, ["-DUSE_SHARC=1", "-DSHARC_UPDATE=1", "-DSHARC_ENABLE_64_BIT_ATOMICS=1"]),
+        ("kVanillaPtRayQuerySharcUpdate32Spv", vpt_comp, ["-DUSE_SHARC=1", "-DSHARC_UPDATE=1", "-DSHARC_ENABLE_64_BIT_ATOMICS=0"]),
+        ("kVanillaPtSharcResolveSpv", sharc_resolve_ssbo_comp, ["-DUSE_SHARC=1"]),
     ]
     out = [
         "#pragma once",
@@ -195,7 +195,7 @@ def generate_vanilla_pt_rayquery(mcvr_dir, tmp_dir, glslang, spirv_val):
     ]
     for name, src, defines in variants:
         spv_path = os.path.join(tmp_dir, f"{name}.spv")
-        words = compile_glsl(src, spv_path, includes, defines, glslang, spirv_val)
+        words = compile_glsl(src, spv_path, includes, defines, "vulkan1.2", glslang, spirv_val)
         out.append(f"inline constexpr uint32_t {name}[] = {{")
         out.append(format_u32_array(words, per_line=8))
         out.append("};")
@@ -251,6 +251,7 @@ def main():
     parser = argparse.ArgumentParser(description="Regenerate embedded Android shader headers from GLSL sources.")
     parser.add_argument("--mcvr-dir", default="mcvr", help="Path to mcvr directory (default: ./mcvr)")
     parser.add_argument("--check-only", action="store_true", help="Compile and validate without overwriting headers")
+    parser.add_argument("--verify-match", action="store_true", help="Verify generated output matches existing headers byte-for-byte")
     args = parser.parse_args()
 
     mcvr_dir = os.path.abspath(args.mcvr_dir)
@@ -272,13 +273,24 @@ def main():
         (os.path.join(mcvr_dir, "src", "core", "render", "modules", "world", "main_render", "vanilla_pt_rayquery_spv.hpp"), h2),
         (os.path.join(mcvr_dir, "src", "core", "render", "modules", "world", "main_render", "advanced_rq_overrides.hpp"), h3),
     ]
+    mismatches = 0
     for path, content in targets:
-        if args.check_only:
-            print(f"[ok] {os.path.relpath(path, mcvr_dir)} ({len(content)} chars, check-only)")
+        rel = os.path.relpath(path, mcvr_dir)
+        if args.verify_match:
+            existing = open(path, "r", encoding="utf-8").read()
+            if existing == content:
+                print(f"[EXACT MATCH] {rel} ({len(content)} chars)")
+            else:
+                mismatches += 1
+                print(f"[DIFF] {rel}: existing={len(existing)} chars vs generated={len(content)} chars")
+        elif args.check_only:
+            print(f"[ok] {rel} ({len(content)} chars, check-only)")
         else:
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(content)
-            print(f"[wrote] {os.path.relpath(path, mcvr_dir)} ({len(content)} chars)")
+            print(f"[wrote] {rel} ({len(content)} chars)")
+    if mismatches:
+        sys.exit(1)
 
 
 if __name__ == "__main__":
