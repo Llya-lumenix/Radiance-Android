@@ -25,8 +25,8 @@
 | 染色玻璃透射与镜面反射 / Stained Glass & Reflections | 自发光矿石与光泽反射 / Emissive Ores & Specular Reflections |
 | :---: | :---: |
 | ![Stained glass corridor path tracing](./docs/screenshots/01_stained_glass_corridor.jpg) | ![Emissive ores glossy reflections](./docs/screenshots/02_emissive_ores_reflections.jpg) |
-| **岩浆洞穴全局光照 / Lava Cave GI & Emissive Ores** | **体积雾与间接光照 / Volumetric Fog & Indirect Lighting** |
-| ![Lava cave global illumination](./docs/screenshots/03_lava_cave_gi.jpg) | ![Volumetric fog corridor](./docs/screenshots/04_volumetric_fog_corridor.jpg) |
+| **岩浆洞穴全局光照 / Lava Cave GI & Emissive Ores** | **岩浆走廊间接漫反射 / Lava Corridor Indirect Bounce Lighting** |
+| ![Lava cave global illumination](./docs/screenshots/03_lava_cave_gi.jpg) | ![Lava corridor indirect bounce lighting](./docs/screenshots/04_lava_corridor_bounce_gi.jpg) |
 
 ---
 
