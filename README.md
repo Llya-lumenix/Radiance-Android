@@ -12,11 +12,11 @@
 
 ## 简介 / Overview
 
-将 Radiance 0.1.6-alpha 的纯 Vulkan 路径追踪渲染器（MCVR）完整移植到 Android ARM64：
+将 Radiance 0.1.6-alpha 的纯 Vulkan 路径追踪渲染器（MCVR）移植到 Android ARM64（面向 0.1.6 的社区移植版本，包含移动端适配与降级策略）：
 
 - **真·硬件光追（`VK_KHR_ray_query`）**：针对移动端 Vulkan 驱动普遍缺失 `VK_KHR_ray_tracing_pipeline` 的限制，使用计算着色器 + `VK_KHR_ray_query` 重写硬件光线追踪路径，直接调用移动端 GPU 硬件光追核心与标准 BLAS/TLAS 加速结构。
 - **单 JAR 开箱即用**：将 ARM64 版的 **NRD 降噪**（上游 MCVR 定制分支 `Ljiong201108/NRD@reblur-sh`）、**AMD FidelityFX FSR 3 超分**（上游 MCVR 定制分支 `Interstellarss/FidelityFX-SDK@fsr3-linux-lj`）与 **Google shaderc**（`v2025.3`）全部静态编译进 `libcore.so` 并打入单个 Fabric Mod `.jar`，无需额外安装插件 APK。
-- **移动端驱动适配**：移除桌面端 `Float64` / DLSS 等手机不支持的扩展与指令，保留 SHARC 全局光照缓存、ReSTIR 直接光、体积雾与 PBR 材质管线。
+- **移动端驱动适配与降级**：移除桌面端 `Float64` / DLSS 等手机不支持的扩展与指令；保留 SHARC 全局光照缓存、ReSTIR 直接光、体积雾与 PBR 材质管线，并针对移动端调整参数与降级策略：RayQuery SHARC 缓存容量上限设为 2^20（不支持 64-bit 原子操作时自动降级至 32-bit 锁或回退 `USE_SHARC=0`），Android 端 NRD `fireflySuppressorMinRelativeScale` 调整为 `2.5`（上游桌面端默认 `1.0`；`REBLUR_PERFORMANCE_MODE` 沿用上游 MCVR 默认设置）。
 
 ### 实机截图 / Screenshots
 
@@ -45,7 +45,7 @@
 
 由于移动端 GPU 普遍不支持桌面端 `VK_KHR_ray_tracing_pipeline`，当前 RayQuery 移植路径对光影包采用两套处理策略：
 
-1. **内置 `advanced` 路径追踪包**（目录含 `scene/hit.glsl`）：运行时读取上游 `.rgen` 并通过 `adv_rayquery_shim.glsl` 自动转换为 `VK_KHR_ray_query` 计算着色器，保留上游 any-hit、SHARC 与 ReSTIR 逻辑。
+1. **内置 `advanced` 路径追踪包（仅适配 0.1.6 内置结构）**（目录含 `scene/hit.glsl`）：通过 `generateAdvancedRayQueryComp()` + `adv_rayquery_shim.glsl` 将上游 **0.1.6 内置 `advanced` 光影包**的固定 pass 与 `rayPayloadEXT` 声明转换为 `VK_KHR_ray_query` 计算着色器（针对 0.1.6 内置 11 个 `.rgen` / 6 组 pass 名称与默认 `.rmiss` 逻辑定向适配，并非通用 PC `.rgen` 编译器；若修改光影结构导致编译失败，将沿用上游 `shader.cpp` 的退出行为）。
 2. **内置 `vanilla-pt` 与其他光影包**：统一回退到内置的 `vanilla_pt_rayquery.comp` 计算路径追踪着色器（第三方 PC 光影包自定义的 `.rgen` / `.rchit` 暂不直接运行）。
 
 ---
@@ -159,8 +159,9 @@ cd radiance-mod
 
 ## 开源协议与第三方组件 / License & Third-Party Notices
 
-- 本移植项目及组合分发产物整体受 **GNU GPL v3.0** 约束（详见 [LICENSE](./LICENSE) 与 [MODIFICATIONS.md](./MODIFICATIONS.md)）。
-- **兼容 ≠ 变成 GPL**：静态链接或引用的第三方开源组件（NVIDIA NRD / `Ljiong201108/NRD`、AMD FidelityFX FSR 3 / `Interstellarss/FidelityFX-SDK`、Google shaderc、VMA、SHARC、GLFW、GLM、volk、stb、minizip-ng、nlohmann/json、tinyexpr、nvpro-samples、Disney BSDF 等）各自保留原许可证与版权声明，源码均可在各自上游仓库获取（详见 [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md)）。
+- 本移植项目新增与修改的源码受 **GNU GPL v3.0** 约束（详见 [LICENSE](./LICENSE) 与 [MODIFICATIONS.md](./MODIFICATIONS.md)）。
+- **宽松开源第三方组件**：AMD FidelityFX FSR 3（`Interstellarss/FidelityFX-SDK`）、Google shaderc、VMA、GLFW、GLM、volk、stb、minizip-ng、nlohmann/json、tinyexpr、Vulkan-Headers 等各自保留原 MIT / Apache-2.0 / zlib 许可证与版权声明。
+- **上游继承的 NVIDIA 专有 SDK 组件**：NVIDIA NRD（`Ljiong201108/NRD`）与 NVIDIA SHARC（以及仅作编译期头文件的 DLSS `nvsdk_ngx_vk.h`）均受 **`NVIDIA RTX SDKs LICENSE`** 约束（非 MIT、与 GPL-3.0 存在许可冲突，该依赖关系继承自上游 `Minecraft-Radiance/MCVR 0.1.6`；本 Git 仓库不含其源码或二进制，详见 [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md)）。`"This software contains source code provided by NVIDIA Corporation."`
 
 ---
 

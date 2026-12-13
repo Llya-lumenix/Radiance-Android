@@ -4,8 +4,9 @@
 
 This repository (`Radiance-Android`) is an **unofficial Android ARM64 community port** derived from [Minecraft-Radiance/Radiance](https://github.com/Minecraft-Radiance/Radiance) and [Minecraft-Radiance/MCVR](https://github.com/Minecraft-Radiance/MCVR) (`0.1.6-alpha`).
 
-- **Combined Distribution & Port Source Code (`GPL-3.0`)**: Because upstream Radiance and MCVR are licensed under the **GNU General Public License v3.0 (GPL-3.0)**, the combined distributed work (including the compiled Release JAR) and all newly added or modified Android port source files in `mcvr/` and `radiance-mod/` are governed by and released under **GPL-3.0** (see root [LICENSE](./LICENSE)).
-- **Third-Party Components Retain Their Original Licenses**: Compatibility with GPL-3.0 does **not** convert third-party libraries into GPL. All third-party components statically linked, included as headers/submodules, or referenced below **retain their own original licenses, copyright notices, and upstream source locations**.
+- **Port Source Code & Derived Modifications (`GPL-3.0`)**: Newly added or modified Android port source files in `mcvr/`, `radiance-mod/`, and `scripts/` are governed by and released under **GNU GPL v3.0** (see root [LICENSE](./LICENSE)).
+- **Permissive Open-Source Third-Party Components**: MIT, Apache-2.0, and zlib components (AMD FidelityFX-SDK, Google shaderc, VMA, volk, GLM, Vulkan-Headers, GLFW, stb, minizip-ng, nlohmann/json, tinyexpr) retain their own permissive open-source licenses and copyright notices.
+- **Upstream-Inherited Proprietary SDK Notice (`NVIDIA RTX SDKs LICENSE`)**: NVIDIA `NRD` and `SHARC` (as well as compile-time `DLSS` headers) are governed by NVIDIA's proprietary **`NVIDIA RTX SDKs LICENSE`** (not MIT, and **not GPL-3.0 compatible**, as it restricts redistribution to object code incorporated in an application, prohibits reverse engineering and sublicensing, and includes non-copyleft clauses). This dependency and linking model is inherited directly from upstream `Minecraft-Radiance/MCVR` (`6719d74`). This Git repository does **not** commit or redistribute any NVIDIA SDK source files or binaries (`scripts/fetch_extern.sh` fetches them separately from upstream under NVIDIA's own terms).
 
 ---
 
@@ -24,7 +25,8 @@ This repository (`Radiance-Android`) is an **unofficial Android ARM64 community 
 
 - **Copyright**: Copyright (c) NVIDIA Corporation. All rights reserved.
 - **Upstream Source**: [https://github.com/NVIDIA-RTX/NRD](https://github.com/NVIDIA-RTX/NRD) (built from upstream MCVR submodule fork [https://github.com/Ljiong201108/NRD](https://github.com/Ljiong201108/NRD), branch `reblur-sh`)
-- **License**: Retains original NVIDIA license terms (upstream NRD is MIT License; the MCVR `extern/nrd` submodule carries NVIDIA RTX SDKs License `LICENSE.txt`).
+- **License**: **NVIDIA RTX SDKs LICENSE** (proprietary NVIDIA SDK terms, non-GPL-compatible; inherited from upstream MCVR's `extern/nrd` submodule `LICENSE.txt`).
+- **Required Notice (Section 2(b))**: `"This software contains source code provided by NVIDIA Corporation."`
 
 ### AMD FidelityFX SDK (FSR 3)
 
@@ -49,11 +51,12 @@ All external submodules referenced by `mcvr/.gitmodules` remain under their resp
 
 | Component | Upstream Repository | License |
 | :--- | :--- | :--- |
-| **NVIDIA SHARC** (Spatial Hash Radiance Cache) | [https://github.com/NVIDIA-RTX/SHARC](https://github.com/NVIDIA-RTX/SHARC) | MIT License |
+| **NVIDIA SHARC** (Spatial Hash Radiance Cache) | [https://github.com/NVIDIA-RTX/SHARC](https://github.com/NVIDIA-RTX/SHARC) | **NVIDIA RTX SDKs LICENSE** (`License.md`; `"This software contains source code provided by NVIDIA Corporation."`) |
+| **NVIDIA DLSS SDK Headers** (compile-time only) | [https://github.com/Ljiong201108/DLSS](https://github.com/Ljiong201108/DLSS) | **NVIDIA RTX SDKs LICENSE** (`LICENSE.txt`; header `nvsdk_ngx_vk.h` only — no DLSS binary linked or distributed on Android) |
 | **Vulkan Memory Allocator (VMA)** | [https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator](https://github.com/GPUOpen-LibrariesAndSDKs/VulkanMemoryAllocator) | MIT License |
 | **volk** (Vulkan meta-loader) | [https://github.com/zeux/volk](https://github.com/zeux/volk) | MIT License |
 | **GLM** (OpenGL Mathematics) | [https://github.com/g-truc/glm](https://github.com/g-truc/glm) | MIT / Happy Bunny License |
-| **Vulkan-Headers** | [https://github.com/KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Apache-2.0 |
+| **Vulkan-Headers** | [https://github.com/KhronosGroup/Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers) | Apache-2.0 OR MIT |
 | **GLFW** | [https://github.com/glfw/glfw](https://github.com/glfw/glfw) | zlib/libpng License |
 | **stb** (`stb_image` etc.) | [https://github.com/nothings/stb](https://github.com/nothings/stb) | MIT / Public Domain |
 | **minizip-ng** | [https://github.com/zlib-ng/minizip-ng](https://github.com/zlib-ng/minizip-ng) | zlib License |
