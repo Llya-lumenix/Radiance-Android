@@ -62,23 +62,25 @@
 ## 仓库结构 / Repository Structure
 
 - `mcvr/`：基于 MCVR 0.1.6 移植的 C++/Vulkan 渲染器源码、RayQuery 着色器与参数化 Android NDK 构建配置（`android_ndk.cmake`）。
-- `radiance-mod/`：基于 Radiance 0.1.6 调整的 Fabric 1.21.4 Java 模组源码（包含 Android 原生库自动加载与回退逻辑）。
+- `radiance-mod/`：基于 Radiance 0.1.6 调整的 Fabric 1.21.4 Java 模组源码（包含 Android 原生库自动加载、Vulkan UI 默认配置及 `-PradianceTarget=android` 跨平台打包支持）。
+- `docs/screenshots/`：README 中展示的 Samsung Galaxy S24 Ultra 实机截图（4 张 JPG）。
 - `scripts/`：
   - `fetch_extern.sh`：一键拉取 `mcvr/extern/` 所需的全部第三方依赖（含上游 MCVR 指定的精确分支与提交）。
-  - `regen_android_shaders.py`：一键从 `mcvr/src/shader/` 中的 GLSL 源码（加 `-DANDROID_NO_FP64 --target-env vulkan1.2`）重新编译并生成三个嵌入式 Android 着色器头文件（`android_spv_overrides.hpp`、`vanilla_pt_rayquery_spv.hpp`、`advanced_rq_overrides.hpp`）。
+  - `build_android_shader_resources.py`：一键编译全部 **85** 个运行时 SPIR-V 着色器（`-DANDROID_NO_FP64`，可选 `spirv-val` 校验）并打包内置光追光影包 `advanced.zip` 与 `vanilla-pt.zip` 至 `radiance-mod/src/main/resources/shaders/`。
+  - `regen_android_shaders.py`：一键从 `mcvr/src/shader/` 中的 GLSL 源码（加 `-DANDROID_NO_FP64`，按目标着色器自动匹配 `vulkan1.2` / `vulkan1.3`）重新编译并生成三个嵌入式 Android 着色器头文件（`android_spv_overrides.hpp`、`vanilla_pt_rayquery_spv.hpp`、`advanced_rq_overrides.hpp`）。
 
 ---
 
 ## 从源码编译 / Building from Source
 
-推荐使用 **Linux** 或 **Windows + WSL 2 (Ubuntu)**，提前安装 **Android NDK（推荐 r26d+）**、**CMake**、**Ninja**、**Python 3**、**JDK 21**、**glslangValidator**（可选 `spirv-val`）。
+交叉编译原生库推荐使用 **Linux** 或 **Windows + WSL 2 (Ubuntu)**，提前安装 **Android NDK（推荐 r26d+）**、**CMake**、**Ninja**、**Python 3**、**JDK 21**、**glslangValidator**（推荐同时安装 `spirv-val`）。（最后一步使用 `-PradianceTarget=android` 打包 `.jar` 支持 Linux / WSL 2 / Windows / macOS。）
 
 ### 1. 拉取 `mcvr/extern/` 第三方依赖
 
 > **注意**：上游 MCVR 实际使用的 NRD 与 FSR 3 是作者维护的特定分支，而非官方主线默认分支：
 >
 > - NRD：`https://github.com/Ljiong201108/NRD.git`（分支 `reblur-sh`，提交 `6829bdbc`）
-> - FidelityFX-SDK：`https://github.com/Interstellarss/FidelityFX-SDK.git`（分支 `fsr3-linux-lj`）
+> - FidelityFX-SDK：`https://github.com/Interstellarss/FidelityFX-SDK.git`（分支 `fsr3-linux-lj`，提交 `8b9c2ace`）
 > - Google shaderc：独立拉取 `https://github.com/google/shaderc`（`v2025.3`）并交叉编译为 Android `arm64-v8a` 静态库 `libshaderc_combined.a`
 
 运行根目录脚本一键拉齐 `mcvr/extern/`：
@@ -87,17 +89,38 @@
 ./scripts/fetch_extern.sh
 ```
 
-### 2. （修改着色器后可选）重新生成嵌入式 Android 着色器头文件
+### 2. 生成 JNI 头文件（编译 `mcvr/` 前必做）
 
-仓库中已附带编译好的三个嵌入式头文件；如果你修改了 `mcvr/src/shader/` 中的任何 GLSL 文件（如 `prepare.comp`、`compose.comp`、`vanilla_pt_rayquery.comp` 或 `advanced_rq_override/`），运行以下命令即可 100% 从源码重新生成并通过 `spirv-val` 校验：
+`mcvr/src/core/middleware/*.cpp` 依赖 `radiance-mod/src/main/native/include/` 下由 `javac -h` 生成的 JNI 头文件（该目录位于 `.gitignore` 中）；而在拥有 `libcore.so` 之前直接运行 `./gradlew build` 会因原生库检查而失败。请先单独执行 `compileJava` 生成 JNI 头文件：
 
 ```sh
-python3 scripts/regen_android_shaders.py
+cd radiance-mod
+./gradlew compileJava
 ```
 
-### 3. 交叉编译 Android ARM64 原生核心 `libcore.so`
+### 3. 生成 Android 运行时着色器资源
 
-先使用 Android NDK（`arm64-v8a`，API 29+）分别编译出 `libNRD.a`（来自 `mcvr/extern/nrd`）、AMD FidelityFX FSR 3 构建目录（来自 `mcvr/extern/FidelityFX-SDK`）和 `libshaderc_combined.a`，再配置并编译 `mcvr/`：
+由于 `mcvr/src/CMakeLists.txt` 在 `ANDROID` 模式下跳过桌面端 `add_subdirectory(shader)` 构建，需要在打包 `.jar` 前运行以下脚本生成 `radiance-mod/src/main/resources/shaders/`（包含全部 85 个 `.spv` 与 `world/ray_tracing/{advanced,vanilla-pt}.zip`）：
+
+```sh
+python3 scripts/build_android_shader_resources.py
+```
+
+> 若你还修改了嵌入在 `libcore.so` 中的 GLSL 着色器源码（如 `prepare.comp`、`compose.comp`、`vanilla_pt_rayquery.comp` 或 `advanced_rq_override/`），可再运行以下命令重新生成三个嵌入式 `.hpp` 头文件：
+>
+> ```sh
+> python3 scripts/regen_android_shaders.py
+> ```
+
+### 4. 交叉编译 Android ARM64 原生核心 `libcore.so`
+
+先使用 Android NDK（`arm64-v8a`，API 29+）准备好以下三组第三方 ARM64 静态库，再配置并编译 `mcvr/`：
+
+- **NRD（`mcvr/extern/nrd` -> `libNRD.a`）**：与 `mcvr/CMakeLists.txt` 一致，需启用 `NRD_STATIC_LIBRARY=ON`、`NRD_EMBEDS_SPIRV_SHADERS=ON`、`REBLUR_PERFORMANCE_MODE=ON`、`NRD_NORMAL_ENCODING=2`、`NRD_ROUGHNESS_ENCODING=1`。
+- **FidelityFX-SDK（`mcvr/extern/FidelityFX-SDK` -> `MCVR_FFX_BUILD_DIR`）**：`mcvr/src/core/CMakeLists.txt` 会链接 `MCVR_FFX_BUILD_DIR/bin/libamd_fidelityfx_vk.a` 与 `MCVR_FFX_BUILD_DIR/ffx_sdk/` 下的 7 个静态库：`libffx_fsr3_x64.a`、`libffx_fsr3upscaler_x64.a`、`libffx_frameinterpolation_x64.a`、`libffx_opticalflow_x64.a`、`libffx_fsr2_x64.a`、`libffx_denoiser_x64.a`、`libffx_backend_vk_x64.a`（`_x64` 为上游 `FidelityFX-SDK` 的 `VK_X64` 后端目标命名）。
+- **Google shaderc（`v2025.3`）**：提供包含 `shaderc/shaderc.hpp` 的 `MCVR_SHADERC_INCLUDE_DIR` 与静态库 `libshaderc_combined.a`（`MCVR_SHADERC_LIB`）。
+
+配置并编译 `mcvr/`：
 
 ```sh
 cd mcvr
@@ -119,16 +142,18 @@ cmake -B build_android -G Ninja \
 ninja -C build_android
 ```
 
-> 说明：关闭顶层 `MCVR_ENABLE_NRD` / `MCVR_ENABLE_FFX_UPSCALER` / `MCVR_ENABLE_XESS` 是为了跳过桌面端 `x64` 子工程构建；`mcvr/src/core/CMakeLists.txt` 的 `if(ANDROID)` 分支会自动启用 NRD 与 FSR 3 宏定义并静态链接你传入的 ARM64 静态库。
+> 说明：关闭顶层 `MCVR_ENABLE_NRD` / `MCVR_ENABLE_FFX_UPSCALER` / `MCVR_ENABLE_XESS` 是为了跳过桌面端子工程构建；`mcvr/src/core/CMakeLists.txt` 的 `if(ANDROID)` 分支会自动启用 NRD 与 FSR 3 宏定义并静态链接你传入的 ARM64 静态库。
 
-### 4. 打包单文件 Fabric Mod `.jar`
+### 5. 打包单文件 Fabric Mod `.jar`
 
-将 strip 后的 `mcvr/build_android/src/core/libcore.so` 直接放到 **`radiance-mod/src/main/resources/libcore.so`**（对应 JAR 根目录，供 `RadianceClient.java` 自动解压加载），再使用 **JDK 21** 构建：
+确认第 3 步已生成 `radiance-mod/src/main/resources/shaders/`，将 strip 后的 `mcvr/build_android/src/core/libcore.so` 放到 **`radiance-mod/src/main/resources/libcore.so`**（对应 JAR 根目录，供 `RadianceClient.java` 自动解压加载），再使用 **JDK 21** 执行 Android 目标打包：
 
 ```sh
 cd radiance-mod
-./gradlew build
+./gradlew build -PradianceTarget=android
 ```
+
+> 说明：`radiance-mod/gradle.properties` 已默认配置 `radianceUiBackend=vulkan`（与 `-DMCVR_UI_BACKEND=VULKAN` 一致）；构建产物位于 `radiance-mod/build/libs/Radiance-0.1.6-alpha+android.1-fabric-1.21.4-arm64.jar`（Releases 页面提供对应的小写文件名分发包）。
 
 ---
 

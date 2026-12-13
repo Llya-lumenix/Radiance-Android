@@ -6,7 +6,7 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
   - `Minecraft-Radiance/MCVR`: commit `6719d74e48e9073b5462a60b8779430150e36070` (`Release MCVR 0.1.6`)
   - `Minecraft-Radiance/Radiance`: `0.1.6-alpha` (Minecraft 1.21.4 Fabric)
 - **Port Author / Modifier**: Llya (Bilibili: `海淀通史展` | Douyin: `小孙大王`)
-- **Date of Modification**: `2026-12-10` (scripts and documentation updated `2026-12-11`)
+- **Date of Modification**: `2026-12-10` (build configuration, helper scripts, and documentation updated `2026-12-13`)
 
 ---
 
@@ -14,7 +14,7 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
 
 1. **Android NDK ARM64 Build & Static Linking**: Added parameterized `mcvr/android_ndk.cmake`, Android platform stubs (`mcvr/android_stubs/`), and updated CMake configuration to cross-compile `libcore.so` for Android `arm64-v8a` statically linked with ARM64 builds of NRD (`reblur-sh`), AMD FidelityFX FSR 3 (`fsr3-linux-lj`), and Google `shaderc` (`v2025.3`).
 2. **Vulkan Mobile Adaptation & RayQuery Path Tracing**: Replaced desktop `VK_KHR_ray_tracing_pipeline` with compute-shader `VK_KHR_ray_query` paths (both `advanced` shim path and `vanilla-pt` compute path), mapped ray-tracing barrier/descriptor/push-constant stages to compute, removed `Float64` / DLSS / desktop-only Vulkan requirements, adapted `ANativeWindow` surface creation, and fixed stained-glass horizon blur in NRD `prepare.comp` / `compose.comp`.
-3. **Fabric Mod Packaging & Native Loader**: Updated `RadianceClient.java` with a 3-tier native library loader (`System.loadLibrary("core")` -> extract `libcore.so` from JAR root to temp dir -> game dir fallback), updated `fabric.mod.json` metadata/contacts to this fork, and added reproducible dependency fetch and shader regeneration scripts in `scripts/`.
+3. **Fabric Mod Packaging & Native Loader**: Updated `RadianceClient.java` with a 3-tier native library loader (`System.loadLibrary("core")` -> extract `libcore.so` from JAR root to temp dir -> game dir fallback), updated `fabric.mod.json` metadata/contacts to this fork, configured `radianceUiBackend=vulkan` default in `gradle.properties` with `-PradianceTarget=android` ARM64 packaging support in `radiance-mod/build.gradle`, and added reproducible dependency fetch, runtime shader compilation (`scripts/build_android_shader_resources.py`), and embedded shader regeneration scripts in `scripts/`.
 
 ---
 
@@ -82,19 +82,25 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
 - `mcvr/src/shader/world/ray_tracing/internal/vanilla-pt/sharc_resolve_ssbo.comp`
 - `mcvr/src/shader/world/ray_tracing/internal/vanilla-pt/world/vanilla_pt_rayquery.comp`
 
-### 3. Modified Files in `radiance-mod/` (3 files vs. upstream `0.1.6-alpha`)
+### 3. Modified Files in `radiance-mod/` (4 files vs. upstream `0.1.6-alpha`)
 
+- `radiance-mod/build.gradle`
 - `radiance-mod/gradle.properties`
 - `radiance-mod/src/main/java/com/radiance/client/RadianceClient.java`
 - `radiance-mod/src/main/resources/fabric.mod.json`
 
-### 4. Repository Root & Helper Scripts Added
+### 4. Repository Root, Helper Scripts & Documentation Added
 
 - `.gitignore`
 - `LICENSE`
 - `MODIFICATIONS.md`
 - `README.md`
 - `THIRD-PARTY-LICENSES.md`
+- `docs/screenshots/01_stained_glass_corridor.jpg`
+- `docs/screenshots/02_emissive_ores_reflections.jpg`
+- `docs/screenshots/03_lava_cave_gi.jpg`
+- `docs/screenshots/04_lava_corridor_bounce_gi.jpg`
+- `scripts/build_android_shader_resources.py`
 - `scripts/fetch_extern.sh`
 - `scripts/regen_android_shaders.py`
 

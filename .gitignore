@@ -21,3 +21,10 @@ out/
 Thumbs.db
 .idea/
 .vscode/
+
+# Python caches
+__pycache__/
+*.pyc
+
+# Fetched third-party dependencies (populated by scripts/fetch_extern.sh)
+mcvr/extern/

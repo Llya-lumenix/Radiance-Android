@@ -27,17 +27,35 @@ if (!["vulkan", "opengl"].contains(uiBackend)) {
 }
 def openGLUiBackend = uiBackend == "opengl"
 def vulkanUiBackend = uiBackend == "vulkan"
+def targetPlatform = providers.gradleProperty("radianceTarget")
+    .map { it.trim().toLowerCase(Locale.ROOT) }
+    .orNull
 def operatingSystemName = System.getProperty("os.name").toLowerCase(Locale.ROOT)
 def systemClassifier
-if (operatingSystemName.contains("windows")) {
+def nativeLibraryName
+if (targetPlatform) {
+    if (targetPlatform == "android" || targetPlatform == "android-arm64") {
+        systemClassifier = "arm64"
+        nativeLibraryName = "libcore.so"
+    } else if (targetPlatform == "windows") {
+        systemClassifier = "windows"
+        nativeLibraryName = "core.dll"
+    } else if (targetPlatform == "linux") {
+        systemClassifier = "linux"
+        nativeLibraryName = "libcore.so"
+    } else {
+        throw new GradleException("Unsupported radianceTarget: '${targetPlatform}' (expected 'android', 'android-arm64', 'linux', or 'windows')")
+    }
+} else if (operatingSystemName.contains("windows")) {
     systemClassifier = "windows"
+    nativeLibraryName = "core.dll"
 } else if (operatingSystemName.contains("linux")) {
     systemClassifier = "linux"
+    nativeLibraryName = "libcore.so"
 } else {
-    throw new GradleException("Unsupported operating system: ${System.getProperty('os.name')}")
+    throw new GradleException("Unsupported operating system: ${System.getProperty('os.name')} (pass -PradianceTarget=android to package Android libcore.so)")
 }
 def artifactBaseName = "${project.archives_base_name}-${project.version}${profilerSuffix}-fabric-${project.minecraft_version}-${systemClassifier}"
-def nativeLibraryName = systemClassifier == "windows" ? "core.dll" : "libcore.so"
 def nativeLibraryFile = file("src/main/resources/${nativeLibraryName}")
 def nativeProfilerMarkers = [
     "Java_com_radiance_client_profiler_Profiler_nativeIsAvailable",
