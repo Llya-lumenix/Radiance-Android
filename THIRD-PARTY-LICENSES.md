@@ -6,7 +6,7 @@ This repository (`Radiance-Android`) is an **unofficial Android ARM64 community 
 
 - **Port Source Code & Derived Modifications (`GPL-3.0`)**: Newly added or modified Android port source files in `mcvr/`, `radiance-mod/`, and `scripts/` are governed by and released under **GNU GPL v3.0** (see root [LICENSE](./LICENSE)).
 - **Permissive Open-Source Third-Party Components**: MIT, Apache-2.0, and zlib components (AMD FidelityFX-SDK, Google shaderc, VMA, volk, GLM, Vulkan-Headers, GLFW, stb, minizip-ng, nlohmann/json, tinyexpr) retain their own permissive open-source licenses and copyright notices.
-- **Upstream-Inherited Proprietary SDK Notice (`NVIDIA RTX SDKs LICENSE`)**: NVIDIA `NRD` and `SHARC` (as well as compile-time `DLSS` headers) are governed by NVIDIA's proprietary **`NVIDIA RTX SDKs LICENSE`** (not MIT, and **not GPL-3.0 compatible**, as it restricts redistribution to object code incorporated in an application, prohibits reverse engineering and sublicensing, and includes non-copyleft clauses). This dependency and linking model is inherited directly from upstream `Minecraft-Radiance/MCVR` (`6719d74`). This Git repository does **not** commit or redistribute any NVIDIA SDK source files or binaries (`scripts/fetch_extern.sh` fetches them separately from upstream under NVIDIA's own terms).
+- **Proprietary SDK Notice (`NVIDIA RTX SDKs LICENSE`)**: NVIDIA `NRD` and `SHARC` (as well as compile-time `DLSS` headers) are governed by NVIDIA's proprietary **`NVIDIA RTX SDKs LICENSE`** (not MIT, and **not GPL-3.0 compatible**, as it restricts redistribution to object code incorporated in an application, prohibits reverse engineering and sublicensing, and includes non-copyleft clauses). This Git repository does **not** commit or redistribute any NVIDIA SDK source files or binaries (`scripts/fetch_extern.sh` fetches them separately under NVIDIA's own terms). `"This software contains source code provided by NVIDIA Corporation."`
 
 ---
 
@@ -25,7 +25,7 @@ This repository (`Radiance-Android`) is an **unofficial Android ARM64 community 
 
 - **Copyright**: Copyright (c) NVIDIA Corporation. All rights reserved.
 - **Upstream Source**: [https://github.com/NVIDIA-RTX/NRD](https://github.com/NVIDIA-RTX/NRD) (built from upstream MCVR submodule fork [https://github.com/Ljiong201108/NRD](https://github.com/Ljiong201108/NRD), branch `reblur-sh`)
-- **License**: **NVIDIA RTX SDKs LICENSE** (proprietary NVIDIA SDK terms, non-GPL-compatible; inherited from upstream MCVR's `extern/nrd` submodule `LICENSE.txt`).
+- **License**: **NVIDIA RTX SDKs LICENSE** (proprietary NVIDIA SDK terms, non-GPL-compatible; see `LICENSE.txt` in the NRD repository).
 - **Required Notice (Section 2(b))**: `"This software contains source code provided by NVIDIA Corporation."`
 
 ### AMD FidelityFX SDK (FSR 3)

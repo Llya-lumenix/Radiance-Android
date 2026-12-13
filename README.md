@@ -161,7 +161,7 @@ cd radiance-mod
 
 - 本移植项目新增与修改的源码受 **GNU GPL v3.0** 约束（详见 [LICENSE](./LICENSE) 与 [MODIFICATIONS.md](./MODIFICATIONS.md)）。
 - **宽松开源第三方组件**：AMD FidelityFX FSR 3（`Interstellarss/FidelityFX-SDK`）、Google shaderc、VMA、GLFW、GLM、volk、stb、minizip-ng、nlohmann/json、tinyexpr、Vulkan-Headers 等各自保留原 MIT / Apache-2.0 / zlib 许可证与版权声明。
-- **上游继承的 NVIDIA 专有 SDK 组件**：NVIDIA NRD（`Ljiong201108/NRD`）与 NVIDIA SHARC（以及仅作编译期头文件的 DLSS `nvsdk_ngx_vk.h`）均受 **`NVIDIA RTX SDKs LICENSE`** 约束（非 MIT、与 GPL-3.0 存在许可冲突，该依赖关系继承自上游 `Minecraft-Radiance/MCVR 0.1.6`；本 Git 仓库不含其源码或二进制，详见 [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md)）。`"This software contains source code provided by NVIDIA Corporation."`
+- **NVIDIA 专有 SDK 组件**：NVIDIA NRD（`Ljiong201108/NRD`）与 NVIDIA SHARC（以及仅作编译期头文件的 DLSS `nvsdk_ngx_vk.h`）均受 **`NVIDIA RTX SDKs LICENSE`** 约束（非 MIT、与 GPL-3.0 存在许可冲突；本 Git 仓库不含其源码或二进制，详见 [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md)）。`"This software contains source code provided by NVIDIA Corporation."`
 
 ---
 
