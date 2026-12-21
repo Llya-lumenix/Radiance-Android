@@ -56,7 +56,6 @@ ADVANCED_RQ_FILES = [
     "adv_rayquery_shim.glsl",
     "lighting/cache/sharc.glsl",
     "lighting/restir/neighborhoods.comp",
-    "output/pixel.glsl",
     "scene/materials/any_hit.glsl",
     "util/vista.glsl",
 ]
@@ -290,7 +289,7 @@ def main():
         h1 = generate_android_spv_overrides(mcvr_dir, tmp_dir, glslang, spirv_val)
         print("[2/3] Compiling 5 RayQuery/SHARC variants for vanilla_pt_rayquery_spv.hpp ...")
         h2 = generate_vanilla_pt_rayquery(mcvr_dir, tmp_dir, glslang, spirv_val)
-        print("[3/3] Packing 6 GLSL overrides for advanced_rq_overrides.hpp ...")
+        print(f"[3/3] Packing {len(ADVANCED_RQ_FILES)} GLSL overrides for advanced_rq_overrides.hpp ...")
         h3 = generate_advanced_rq_overrides(mcvr_dir)
 
     targets = [

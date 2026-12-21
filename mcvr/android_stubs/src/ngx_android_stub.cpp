@@ -144,3 +144,11 @@ GLFWwindow* glfwCreateWindow(int width, int height, const char* title, GLFWmonit
 }
 
 } // extern "C"
+
+namespace glslang {
+class TShader {
+  public:
+    void setHlslIoMapping(bool);
+};
+void TShader::setHlslIoMapping(bool) {}
+} // namespace glslang

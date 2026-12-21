@@ -16,7 +16,7 @@
 
 - **真·硬件光追（`VK_KHR_ray_query`）**：针对移动端 Vulkan 驱动普遍缺失 `VK_KHR_ray_tracing_pipeline` 的限制，使用计算着色器 + `VK_KHR_ray_query` 重写硬件光线追踪路径，直接调用移动端 GPU 硬件光追核心与标准 BLAS/TLAS 加速结构。
 - **单 JAR 开箱即用**：将 ARM64 版的 **NRD 降噪**（上游 MCVR 定制分支 `Ljiong201108/NRD@reblur-sh`）、**AMD FidelityFX FSR 3 超分**（上游 MCVR 定制分支 `Interstellarss/FidelityFX-SDK@fsr3-linux-lj`）与 **Google shaderc**（`v2025.3`）全部静态编译进 `libcore.so` 并打入单个 Fabric Mod `.jar`，无需额外安装插件 APK。
-- **移动端驱动适配与降级**：移除桌面端 `Float64` / DLSS 等手机不支持的扩展与指令；保留 SHARC 全局光照缓存、ReSTIR 直接光、体积雾与 PBR 材质管线，并针对移动端调整参数与降级策略：RayQuery SHARC 缓存容量上限设为 2^20（不支持 64-bit 原子操作时自动降级至 32-bit 锁或回退 `USE_SHARC=0`），Android 端 NRD `fireflySuppressorMinRelativeScale` 调整为 `2.5`（上游桌面端默认 `1.0`；`REBLUR_PERFORMANCE_MODE` 沿用上游 MCVR 默认设置）。
+- **移动端驱动适配与降级**：移除桌面端 `Float64` / DLSS 等手机不支持的扩展与指令；保留 SHARC 全局光照缓存、ReSTIR 直接光、体积雾与 PBR 材质管线，并针对移动端调整参数与降级策略：RayQuery SHARC 缓存容量上限设为 2^20（不支持 64-bit 原子操作时自动降级至 32-bit 锁或回退 `USE_SHARC=0`），NRD 降噪参数（`fireflySuppressorMinRelativeScale=1.0` 与 `REBLUR_PERFORMANCE_MODE`）均沿用上游 MCVR 默认设置。
 
 ### 实机截图 / Screenshots
 
@@ -53,7 +53,7 @@
 ## 安装方法 / Installation
 
 1. 在支持原生 Vulkan 的安卓 MC 启动器（如 ZalithLauncher v2）中安装 **Minecraft 1.21.4 + Fabric** 与对应版本的 **Fabric API**。
-2. 前往本仓库 [Releases](https://github.com/Llya-lumenix/Radiance-Android/releases) 下载 `radiance-0.1.6-alpha+android.1-fabric-1.21.4-arm64.jar`。
+2. 前往本仓库 [Releases](https://github.com/Llya-lumenix/Radiance-Android/releases) 下载 `radiance-0.1.6-alpha+android.2-fabric-1.21.4-arm64.jar`。
 3. 将 `.jar` 放入游戏的 `mods` 文件夹即可启动（无需额外安装插件 APK；如使用移动端 OpenGL 转译渲染器，无需在渲染器内开启额外 FSR 选项）。
 4. 首次进图或切换光影质量选项时，内置 `shaderc` 会现场编译 SPIR-V 并缓存，短暂卡顿属于正常现象。
 
@@ -153,7 +153,7 @@ cd radiance-mod
 ./gradlew build -PradianceTarget=android
 ```
 
-> 说明：`radiance-mod/gradle.properties` 已默认配置 `radianceUiBackend=vulkan`（与 `-DMCVR_UI_BACKEND=VULKAN` 一致）；构建产物位于 `radiance-mod/build/libs/Radiance-0.1.6-alpha+android.1-fabric-1.21.4-arm64.jar`（Releases 页面提供对应的小写文件名分发包）。
+> 说明：`radiance-mod/gradle.properties` 已默认配置 `radianceUiBackend=vulkan`（与 `-DMCVR_UI_BACKEND=VULKAN` 一致）；构建产物位于 `radiance-mod/build/libs/Radiance-0.1.6-alpha+android.2-fabric-1.21.4-arm64.jar`（Releases 页面提供对应的小写文件名分发包）。
 
 ---
 

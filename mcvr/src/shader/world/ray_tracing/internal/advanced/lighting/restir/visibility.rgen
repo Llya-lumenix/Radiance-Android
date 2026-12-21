@@ -4,7 +4,6 @@
 #extension GL_EXT_nonuniform_qualifier : require
 #extension GL_EXT_buffer_reference2 : require
 #extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
-#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
 
 #include "scene/resources.glsl"
 #include "core/checkerboard.glsl"
@@ -91,74 +90,74 @@ void main() {
     RestirTarget target;
     if (!loadRestirTarget(pixel, flatExtent, target)) {
         rejectRestirHistory(pixel);
-        return;
-    }
+    } else {
+        RestirReservoir reservoir = loadSpatialRestirReservoir(pixel);
+        if (!reservoir.isValid) {
+            rejectRestirHistory(pixel);
+        } else {
+            PackedLight sourceLight;
+            bool okLight = loadRestirSourceLight(reservoir.sourceLightIndex, reservoir.sourceChunkIndex,
+                                                 reservoir.sourceId, sourceLight);
+            if (okLight) {
+                reservoir.radiance = packedRestirLightRadiance(sourceLight);
+                if (isBrdfFinite(reservoir.radiance)) {
+                    reservoir.targetFunction =
+                        evaluateRestirTarget(target, reservoir.radiance, reservoir.point, reservoir.normal);
+                } else {
+                    reservoir.targetFunction = 0.0;
+                }
+            }
+            if (!okLight || !isBrdfFinite(reservoir.radiance) || reservoir.targetFunction <= 1e-8) {
+                rejectRestirHistory(pixel);
+            } else {
+                float outlierScale = restirSpatialOutlierScale(pixel, flatExtent, target, reservoir);
+                reservoir.contributionWeight *= outlierScale;
+                if (outlierScale < 1.0) { reservoir.confidence = min(reservoir.confidence, 1.0); }
 
-    RestirReservoir reservoir = loadSpatialRestirReservoir(pixel);
-    if (!reservoir.isValid) {
-        rejectRestirHistory(pixel);
-        return;
-    }
+                vec3 origin;
+                vec3 direction;
+                float maximumDistance;
+                if (!buildRestirShadowRay(target, reservoir.point, reservoir.normal, origin, direction,
+                                          maximumDistance)) {
+                    rejectRestirHistory(pixel);
+                } else {
+                    uint shadowFlags = 0u;
+                    if (target.isSecondary) { shadowFlags = ADV_SHADOW_FLAG_DISABLE_PARALLAX; }
+                    initShadowPayload(restirShadowPayload, shadowFlags);
+                    uint mask = WORLD_MASK | PLAYER_MASK | CLOUD_MASK;
+                    traceRayEXT(topLevelAS, uint(ADV_RAY_FLAGS), mask, 0, 0, 0, origin, 0.0, direction,
+                                maximumDistance, 0);
 
-    PackedLight sourceLight;
-    if (!loadRestirSourceLight(reservoir.sourceLightIndex, reservoir.sourceChunkIndex, reservoir.sourceId,
-                               sourceLight)) {
-        rejectRestirHistory(pixel);
-        return;
+                    vec3 transmittance = vec3(0.0);
+                    if (restirShadowPayload.reachedLight != 0u) {
+                        transmittance = clamp(restirShadowPayload.transmission, vec3(0.0), vec3(1.0));
+                    }
+                    if (!isBrdfFinite(transmittance)) {
+                        rejectRestirHistory(pixel);
+                    } else {
+                        storeRestirHistoryResult(pixel, reservoir);
+                        if (max(transmittance.r, max(transmittance.g, transmittance.b)) > 1e-8) {
+                            vec3 diffuseOutput;
+                            vec3 sampledDirection;
+                            float targetFunction = evaluateRestirTarget(target, reservoir.radiance, reservoir.point,
+                                                                        reservoir.normal, diffuseOutput,
+                                                                        sampledDirection);
+                            diffuseOutput = sanitizeRadiance(diffuseOutput * transmittance * reservoir.contributionWeight);
+                            if (isBrdfFinite(diffuseOutput) && targetFunction > 1e-8 &&
+                                max(diffuseOutput.r, max(diffuseOutput.g, diffuseOutput.b)) > 1e-8) {
+                                vec3 guideDirection = sampledDirection;
+                                if (target.isSplit) { guideDirection = -target.viewDirection; }
+                                vec3 diffuseOutput32 = min(diffuseOutput, vec3(ADV_FP16_MAX));
+                                float diffuseLuminance = min(luminance(diffuseOutput32), ADV_FP16_MAX);
+                                vec3 guideDirection32 = clamp(guideDirection, vec3(-1.0), vec3(1.0));
+                                imageStore(restirDiffuseRadianceImage, pixel, vec4(diffuseOutput32, 1.0));
+                                imageStore(restirDiffuseDirectionMomentImage, pixel,
+                                           vec4(guideDirection32 * diffuseLuminance, diffuseLuminance));
+                            }
+                        }
+                    }
+                }
+            }
+        }
     }
-    reservoir.radiance = packedRestirLightRadiance(sourceLight);
-    if (!isBrdfFinite(reservoir.radiance)) {
-        rejectRestirHistory(pixel);
-        return;
-    }
-
-    reservoir.targetFunction = evaluateRestirTarget(target, reservoir.radiance, reservoir.point, reservoir.normal);
-    if (reservoir.targetFunction <= 1e-8) {
-        rejectRestirHistory(pixel);
-        return;
-    }
-    float outlierScale = restirSpatialOutlierScale(pixel, flatExtent, target, reservoir);
-    reservoir.contributionWeight *= outlierScale;
-    if (outlierScale < 1.0) { reservoir.confidence = min(reservoir.confidence, 1.0); }
-
-    vec3 origin;
-    vec3 direction;
-    float maximumDistance;
-    if (!buildRestirShadowRay(target, reservoir.point, reservoir.normal, origin, direction, maximumDistance)) {
-        rejectRestirHistory(pixel);
-        return;
-    }
-
-    uint shadowFlags = target.isSecondary ? ADV_SHADOW_FLAG_DISABLE_PARALLAX : 0u;
-    initShadowPayload(restirShadowPayload, shadowFlags);
-    uint mask = WORLD_MASK | PLAYER_MASK | CLOUD_MASK;
-    traceRayEXT(topLevelAS, uint(ADV_RAY_FLAGS), mask, 0, 0, 0, origin, 0.0, direction, maximumDistance, 0);
-    vec3 transmittance = restirShadowPayload.reachedLight != 0u ?
-                             clamp(restirShadowPayload.transmission, vec3(0.0), vec3(1.0)) :
-                             vec3(0.0);
-    if (!isBrdfFinite(transmittance)) {
-        rejectRestirHistory(pixel);
-        return;
-    }
-
-    storeRestirHistoryResult(pixel, reservoir);
-    if (max(transmittance.r, max(transmittance.g, transmittance.b)) <= 1e-8) { return; }
-
-    vec3 diffuseOutput;
-    vec3 sampledDirection;
-    float targetFunction = evaluateRestirTarget(target, reservoir.radiance, reservoir.point, reservoir.normal,
-                                                diffuseOutput, sampledDirection);
-    diffuseOutput = sanitizeRadiance(diffuseOutput * transmittance * reservoir.contributionWeight);
-    if (!isBrdfFinite(diffuseOutput) || targetFunction <= 1e-8 ||
-        max(diffuseOutput.r, max(diffuseOutput.g, diffuseOutput.b)) <= 1e-8) {
-        return;
-    }
-
-    vec3 guideDirection = target.isSplit ? -target.viewDirection : sampledDirection;
-    f16vec3 diffuseOutput16 = f16vec3(diffuseOutput);
-    float16_t diffuseLuminance = float16_t(min(luminance(vec3(diffuseOutput16)), ADV_FP16_MAX));
-    f16vec3 guideDirection16 = f16vec3(clamp(guideDirection, vec3(-1.0), vec3(1.0)));
-    imageStore(restirDiffuseRadianceImage, pixel, vec4(vec3(diffuseOutput16), 1.0));
-    imageStore(restirDiffuseDirectionMomentImage, pixel,
-               vec4(vec3(guideDirection16 * diffuseLuminance), float(diffuseLuminance)));
 }

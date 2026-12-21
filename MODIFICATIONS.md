@@ -6,7 +6,7 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
   - `Minecraft-Radiance/MCVR`: commit `6719d74e48e9073b5462a60b8779430150e36070` (`Release MCVR 0.1.6`)
   - `Minecraft-Radiance/Radiance`: `0.1.6-alpha` (Minecraft 1.21.4 Fabric)
 - **Port Author / Modifier**: Llya (Bilibili: `海淀通史展` | Douyin: `小孙大王`)
-- **Date of Modification**: `2026-12-10` (build configuration, helper scripts, and documentation updated `2026-12-13`)
+- **Date of Modification**: `2026-12-10` (updated through `2026-12-21`, `v0.1.6-alpha+android.2`)
 
 ---
 
@@ -20,7 +20,7 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
 
 ## Complete File-by-File Inventory
 
-### 1. Modified Files in `mcvr/` (36 files vs. upstream `6719d74`)
+### 1. Modified Files in `mcvr/` (37 files vs. upstream `6719d74`)
 
 - **Build & Common Headers**
   - `mcvr/CMakeLists.txt`
@@ -60,11 +60,12 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
   - `mcvr/src/core/render/modules/world/nrd/nrd_wrapper.cpp`
   - `mcvr/src/core/render/modules/world/shader_pack/shader_pack.cpp`
   - `mcvr/src/core/render/modules/world/shader_pack/shader_pack.hpp`
-- **Upstream NRD Shaders**
+- **Upstream Shaders**
   - `mcvr/src/shader/world/nrd/compose.comp`
   - `mcvr/src/shader/world/nrd/prepare.comp`
+  - `mcvr/src/shader/world/ray_tracing/internal/advanced/lighting/restir/visibility.rgen`
 
-### 2. Newly Added Files in `mcvr/` (15 files)
+### 2. Newly Added Files in `mcvr/` (14 files)
 
 - `mcvr/android_ndk.cmake`
 - `mcvr/android_stubs/include/spirv-headers/GLSL.std.450.h`
@@ -76,7 +77,6 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
 - `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/adv_rayquery_shim.glsl`
 - `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/lighting/cache/sharc.glsl`
 - `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/lighting/restir/neighborhoods.comp`
-- `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/output/pixel.glsl`
 - `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/scene/materials/any_hit.glsl`
 - `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/util/vista.glsl`
 - `mcvr/src/shader/world/ray_tracing/internal/vanilla-pt/sharc_resolve_ssbo.comp`
@@ -109,3 +109,11 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
 ## License
 
 All new and modified files above are licensed under the **GNU General Public License v3.0 (GPL-3.0)** in accordance with upstream Radiance and MCVR. See [LICENSE](./LICENSE) and [THIRD-PARTY-LICENSES.md](./THIRD-PARTY-LICENSES.md).
+
+
+### Update 2026-12-21 (`v0.1.6-alpha+android.2`)
+
+- **Fixed Adreno 750 torch / ReSTIR direct-light dark halo**: Rewrote `mcvr/src/shader/world/ray_tracing/internal/advanced/lighting/restir/visibility.rgen` `main()` control flow from multi-exit early `return` + ternary `?:` to equivalent single-exit `if/else` (and `float32` output arithmetic clamped to `ADV_FP16_MAX`), resolving an Adreno 750 `-O0` shader miscompilation while preserving 100% of upstream Radiance lighting math (`restirSpatialOutlierScale` intact).
+- **Restored PC-parity NRD & glass sky-refraction**: Reverted `fireflySuppressorMinRelativeScale` from `2.5f` back to upstream `1.0f` in `mcvr/src/core/render/modules/world/nrd/nrd_module.cpp`, and removed the `output/pixel.glsl` override from `mcvr/src/core/render/modules/world/main_render/advanced_rq_overrides.hpp`, `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/`, and `scripts/regen_android_shaders.py`.
+- **Fixed Android `dlopen` symbol stub**: Added `glslang::TShader::setHlslIoMapping(bool) {}` stub in `mcvr/android_stubs/src/ngx_android_stub.cpp`.
+- **Version bump**: Updated `radiance-mod/gradle.properties` to `mod_version=0.1.6-alpha+android.2`.

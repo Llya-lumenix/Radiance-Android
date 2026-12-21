@@ -50,7 +50,7 @@ nrd::ReblurSettings NrdModule::makeDefaultReblurSettings() {
     settings.enableAntiFirefly = true;
     settings.enableLowRoughnessSpecularStabilization = true;
 #ifdef __ANDROID__
-    settings.fireflySuppressorMinRelativeScale = 2.5f;
+    settings.fireflySuppressorMinRelativeScale = 1.0f;
 #else
     settings.fireflySuppressorMinRelativeScale = 1.0f;
 #endif
@@ -136,7 +136,7 @@ void NrdModule::updateReblurSettings() {
     settings.enableAntiFirefly = true;
     settings.enableLowRoughnessSpecularStabilization = true;
 #ifdef __ANDROID__
-    settings.fireflySuppressorMinRelativeScale = 2.5f;
+    settings.fireflySuppressorMinRelativeScale = 1.0f;
 #else
     settings.fireflySuppressorMinRelativeScale = 1.0f;
 #endif
