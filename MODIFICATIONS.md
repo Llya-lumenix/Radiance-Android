@@ -100,6 +100,8 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
 - `docs/screenshots/02_emissive_ores_reflections.jpg`
 - `docs/screenshots/03_lava_cave_gi.jpg`
 - `docs/screenshots/04_lava_corridor_bounce_gi.jpg`
+- `docs/screenshots/05_metallic_blocks_pbr_reflections.jpg`
+- `docs/screenshots/06_torch_tunnel_restir_lighting.jpg`
 - `scripts/build_android_shader_resources.py`
 - `scripts/fetch_extern.sh`
 - `scripts/regen_android_shaders.py`

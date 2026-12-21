@@ -27,6 +27,8 @@
 | ![Stained glass corridor path tracing](./docs/screenshots/01_stained_glass_corridor.jpg) | ![Emissive ores glossy reflections](./docs/screenshots/02_emissive_ores_reflections.jpg) |
 | **岩浆洞穴全局光照 / Lava Cave GI & Emissive Ores** | **岩浆走廊间接漫反射 / Lava Corridor Indirect Bounce Lighting** |
 | ![Lava cave global illumination](./docs/screenshots/03_lava_cave_gi.jpg) | ![Lava corridor indirect bounce lighting](./docs/screenshots/04_lava_corridor_bounce_gi.jpg) |
+| **金属矿块 PBR 镜面反射 / Metallic Blocks PBR & Specular Reflections** | **矿道火把 ReSTIR 直接光照 / Minecart Tunnel Torch ReSTIR Lighting** |
+| ![Metallic blocks PBR specular reflections](./docs/screenshots/05_metallic_blocks_pbr_reflections.jpg) | ![Minecart tunnel torch ReSTIR direct lighting](./docs/screenshots/06_torch_tunnel_restir_lighting.jpg) |
 
 ---
 
@@ -63,7 +65,7 @@
 
 - `mcvr/`：基于 MCVR 0.1.6 移植的 C++/Vulkan 渲染器源码、RayQuery 着色器与参数化 Android NDK 构建配置（`android_ndk.cmake`）。
 - `radiance-mod/`：基于 Radiance 0.1.6 调整的 Fabric 1.21.4 Java 模组源码（包含 Android 原生库自动加载、Vulkan UI 默认配置及 `-PradianceTarget=android` 跨平台打包支持）。
-- `docs/screenshots/`：README 中展示的 Samsung Galaxy S24 Ultra 实机截图（4 张 JPG）。
+- `docs/screenshots/`：README 中展示的 Samsung Galaxy S24 Ultra 实机截图（6 张 JPG）。
 - `scripts/`：
   - `fetch_extern.sh`：一键拉取 `mcvr/extern/` 所需的全部第三方依赖（含上游 MCVR 指定的精确分支与提交）。
   - `build_android_shader_resources.py`：一键编译全部 **85** 个运行时 SPIR-V 着色器（`-DANDROID_NO_FP64`，可选 `spirv-val` 校验）并打包内置光追光影包 `advanced.zip` 与 `vanilla-pt.zip` 至 `radiance-mod/src/main/resources/shaders/`。
