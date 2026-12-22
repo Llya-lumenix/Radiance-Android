@@ -5861,8 +5861,11 @@ std::filesystem::path ensureAdvancedRqOverrideDir() {
     const std::filesystem::path ovrRoot = Renderer::folderPath / "cache/advanced_rq";
     std::error_code ec;
     std::filesystem::create_directories(ovrRoot, ec);
+
+    std::unordered_set<std::string> expectedFiles;
     for (const auto &entry : mcvr_advanced_rq::kOverrideFiles) {
         const std::filesystem::path dst = ovrRoot / entry.relativePath;
+        expectedFiles.insert(dst.lexically_normal().generic_string());
         std::filesystem::create_directories(dst.parent_path(), ec);
         bool needWrite = !std::filesystem::is_regular_file(dst, ec) ||
                          std::filesystem::file_size(dst, ec) != entry.size;
@@ -5882,6 +5885,41 @@ std::filesystem::path ensureAdvancedRqOverrideDir() {
             }
         }
     }
+
+    // Remove stale override files left by older releases (e.g. output/pixel.glsl from android.1)
+    // while keeping generated top-level gen_*.comp compute shaders produced at runtime.
+    std::vector<std::filesystem::path> staleFiles;
+    std::vector<std::filesystem::path> subDirs;
+    for (std::filesystem::recursive_directory_iterator it(ovrRoot, std::filesystem::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        const std::filesystem::path p = it->path();
+        if (it->is_directory(ec)) {
+            subDirs.push_back(p);
+            continue;
+        }
+        if (!it->is_regular_file(ec)) { continue; }
+        const std::string norm = p.lexically_normal().generic_string();
+        if (expectedFiles.contains(norm)) { continue; }
+        const std::filesystem::path rel = p.lexically_relative(ovrRoot);
+        const std::string fname = p.filename().string();
+        const bool isTopLevelGenComp = (rel.parent_path().empty() || rel.parent_path() == ".") &&
+                                       fname.starts_with("gen_") && fname.ends_with(".comp");
+        if (!isTopLevelGenComp) {
+            staleFiles.push_back(p);
+        }
+    }
+    for (const auto &p : staleFiles) {
+        std::filesystem::remove(p, ec);
+    }
+    // Remove now-empty subdirectories bottom-up (e.g. cache/advanced_rq/output).
+    std::sort(subDirs.begin(), subDirs.end(),
+              [](const auto &a, const auto &b) { return a.native().size() > b.native().size(); });
+    for (const auto &d : subDirs) {
+        if (std::filesystem::is_empty(d, ec)) {
+            std::filesystem::remove(d, ec);
+        }
+    }
+
     return ovrRoot;
 }
 

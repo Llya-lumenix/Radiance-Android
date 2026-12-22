@@ -6,7 +6,7 @@ In accordance with **Section 5(a) of the GNU General Public License v3.0**, this
   - `Minecraft-Radiance/MCVR`: commit `6719d74e48e9073b5462a60b8779430150e36070` (`Release MCVR 0.1.6`)
   - `Minecraft-Radiance/Radiance`: `0.1.6-alpha` (Minecraft 1.21.4 Fabric)
 - **Port Author / Modifier**: Llya (Bilibili: `海淀通史展` | Douyin: `小孙大王`)
-- **Date of Modification**: `2026-12-10` (updated through `2026-12-21`, `v0.1.6-alpha+android.2`)
+- **Date of Modification**: `2026-12-10` (updated through `2026-12-22`, `v0.1.6-alpha+android.3`)
 
 ---
 
@@ -119,3 +119,10 @@ All new and modified files above are licensed under the **GNU General Public Lic
 - **Restored PC-parity NRD & glass sky-refraction**: Reverted `fireflySuppressorMinRelativeScale` from `2.5f` back to upstream `1.0f` in `mcvr/src/core/render/modules/world/nrd/nrd_module.cpp`, and removed the `output/pixel.glsl` override from `mcvr/src/core/render/modules/world/main_render/advanced_rq_overrides.hpp`, `mcvr/src/shader/world/ray_tracing/internal/advanced_rq_override/`, and `scripts/regen_android_shaders.py`.
 - **Fixed Android `dlopen` symbol stub**: Added `glslang::TShader::setHlslIoMapping(bool) {}` stub in `mcvr/android_stubs/src/ngx_android_stub.cpp`.
 - **Version bump**: Updated `radiance-mod/gradle.properties` to `mod_version=0.1.6-alpha+android.2`.
+
+
+### Update 2026-12-22 (`v0.1.6-alpha+android.3`)
+
+- **Auto-clean stale `cache/advanced_rq` overrides on upgrade**: Updated `ensureAdvancedRqOverrideDir()` in `mcvr/src/core/render/modules/world/main_render/main_render_module.cpp` to remove stale files left over from older releases (such as `output/pixel.glsl` from `android.1`) and prune empty subdirectories while preserving active `kOverrideFiles` and runtime-generated top-level `gen_*.comp` shaders.
+- **Removed `setHlslIoMapping` stub & linked full HLSL `shaderc`**: Deleted the `glslang::TShader::setHlslIoMapping(bool)` empty stub from `mcvr/android_stubs/src/ngx_android_stub.cpp` and linked `libcore.so` against a complete HLSL-enabled Android ARM64 `shaderc` `v2025.3` `libshaderc_combined.a`.
+- **Stripped `libcore.so` & version bump**: Stripped `.symtab` / unneeded symbols from `libcore.so` via `llvm-strip --strip-unneeded` (~29 MB), bumped `radiance-mod/gradle.properties` to `mod_version=0.1.6-alpha+android.3`, and updated release filenames in `README.md`.

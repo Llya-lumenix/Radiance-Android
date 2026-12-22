@@ -55,7 +55,7 @@
 ## 安装方法 / Installation
 
 1. 在支持原生 Vulkan 的安卓 MC 启动器（如 ZalithLauncher v2）中安装 **Minecraft 1.21.4 + Fabric** 与对应版本的 **Fabric API**。
-2. 前往本仓库 [Releases](https://github.com/Llya-lumenix/Radiance-Android/releases) 下载 `radiance-0.1.6-alpha+android.2-fabric-1.21.4-arm64.jar`。
+2. 前往本仓库 [Releases](https://github.com/Llya-lumenix/Radiance-Android/releases) 下载 `radiance-0.1.6-alpha+android.3-fabric-1.21.4-arm64.jar`。
 3. 将 `.jar` 放入游戏的 `mods` 文件夹即可启动（无需额外安装插件 APK；如使用移动端 OpenGL 转译渲染器，无需在渲染器内开启额外 FSR 选项）。
 4. 首次进图或切换光影质量选项时，内置 `shaderc` 会现场编译 SPIR-V 并缓存，短暂卡顿属于正常现象。
 
@@ -155,7 +155,7 @@ cd radiance-mod
 ./gradlew build -PradianceTarget=android
 ```
 
-> 说明：`radiance-mod/gradle.properties` 已默认配置 `radianceUiBackend=vulkan`（与 `-DMCVR_UI_BACKEND=VULKAN` 一致）；构建产物位于 `radiance-mod/build/libs/Radiance-0.1.6-alpha+android.2-fabric-1.21.4-arm64.jar`（Releases 页面提供对应的小写文件名分发包）。
+> 说明：`radiance-mod/gradle.properties` 已默认配置 `radianceUiBackend=vulkan`（与 `-DMCVR_UI_BACKEND=VULKAN` 一致）；构建产物位于 `radiance-mod/build/libs/Radiance-0.1.6-alpha+android.3-fabric-1.21.4-arm64.jar`（Releases 页面提供对应的小写文件名分发包）。
 
 ---
 
